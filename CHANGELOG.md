@@ -1,3 +1,7 @@
+## 2026.11.075 — 2026-11-30
+
+- Planificateur, drive et sauvegardes : plus aucune connexion à la base n'est tenue pendant une I/O réseau longue — une session courte par unité de travail (copropriété, AG, sondage, fichier, sauvegarde) dans les relances automatiques, les rappels, la supervision et les alertes ; les transferts vers le drive et le rapatriement lisent les métadonnées, rendent la connexion, transfèrent, puis rouvrent une session pour enregistrer ; la vérification du drive, le test du drive et l'export ZIP lisent d'abord les données et la liste des fichiers, puis libèrent la connexion avant d'interroger le stockage ; la sauvegarde immédiate n'occupe plus de session pendant le ZIP ni l'upload ; le diagnostic d'exposition fait ses appels HTTP hors session ; le PDF de mise en demeure est rendu une fois la connexion rendue. L'import ZIP (restauration) reste en une seule transaction, tout ou rien, à dessein (issue #125).
+
 ## 2026.11.074 — 2026-11-30
 
 - Envois d'e-mails : les envois en série (convocations et rappels automatiques, PV, relances manuelles, situation du fonds de travaux, messages groupés, invitations et relances du sondage de dates) ne tiennent plus de connexion à la base pendant les envois SMTP — destinataires, textes et pièces jointes sont lus dans une transaction courte, les envois partent hors session en ne manipulant que des données simples, puis invitations, historique, journal d'audit et dates d'envoi sont enregistrés dans une session courte (issue #125).

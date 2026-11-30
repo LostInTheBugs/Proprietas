@@ -14,6 +14,7 @@ from app.models.copropriete import Copropriete
 from app.models.relance import Relance
 from app.models.user import User
 from app.routes.relances import _etat_lots, envoyer_relance_lot
+from app.services.envoi_serie import session_courte
 
 JOURS_SEMAINE = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
 
@@ -57,37 +58,56 @@ def _derniere_relance(db: Session, lot_id: int) -> Relance | None:
             .order_by(Relance.date_envoi.desc()).first())
 
 
-def run_relances_auto(db: Session, maintenant: datetime | None = None) -> dict:
+def run_relances_auto(db: Session, maintenant: datetime | None = None, fabrique=None) -> dict:
     """Exécute les relances automatiques pour toutes les copropriétés actives.
+
+    Une session courte par copropriété (fermée dès ses relances faites) : les envois SMTP,
+    eux-mêmes hors session (`services/envoi_serie.py`), ne tiennent aucune connexion au pool.
 
     Retour : {"copros": n, "envoyes": n, "deja_relances": n, "aucun_impaye": n, "sans_email": n, "erreurs": [...]}
     """
     maintenant = maintenant or datetime.now()
+    fabrique = fabrique or (lambda: session_courte(db))
     stats = {"copros": 0, "envoyes": 0, "deja_relances": 0, "aucun_impaye": 0, "sans_email": 0, "erreurs": []}
-    copros = db.query(Copropriete).filter(Copropriete.relance_auto == True).all()  # noqa: E712
-    for copro in copros:
-        if not _moment_venu(copro, maintenant):
+    lecture = fabrique()
+    try:
+        copros = [(c.id, _moment_venu(c, maintenant))
+                  for c in lecture.query(Copropriete).filter(Copropriete.relance_auto == True).all()]  # noqa: E712
+    finally:
+        lecture.close()
+    for copro_id, venu in copros:
+        if not venu:
             continue
         stats["copros"] += 1
-        syndic_nom = "Le syndic"
-        syndic = (db.query(User).filter(User.copropriete_id == copro.id, User.role == "syndic").first())
-        if syndic and syndic.nom:
-            syndic_nom = syndic.nom
-        delai = timedelta(days=7 if copro.relance_frequence == "hebdo" else 30)
-        minimum = copro.relance_minimum or D(0)
-        for e in _etat_lots(db, copro):
-            if e["solde"] <= max(D("0.005"), minimum):
-                continue  # lot à jour ou sous le seuil
-            derniere = _derniere_relance(db, e["lot"].id)
-            if derniere and (maintenant - derniere.date_envoi) < delai:
-                stats["deja_relances"] += 1
+        court = fabrique()
+        try:
+            copro = court.get(Copropriete, copro_id)
+            if copro is None:
                 continue
-            statut = envoyer_relance_lot(db, copro, e, syndic_nom)
-            if statut == "envoye":
-                stats["envoyes"] += 1
-            elif statut == "sans_email":
-                stats["sans_email"] += 1
-            else:
-                stats["erreurs"].append(f"Lot {e['lot'].numero}")
-        db.commit()
+            syndic_nom = "Le syndic"
+            syndic = (court.query(User).filter(User.copropriete_id == copro.id, User.role == "syndic").first())
+            if syndic and syndic.nom:
+                syndic_nom = syndic.nom
+            delai = timedelta(days=7 if copro.relance_frequence == "hebdo" else 30)
+            minimum = copro.relance_minimum or D(0)
+            for e in _etat_lots(court, copro):
+                if e["solde"] <= max(D("0.005"), minimum):
+                    continue  # lot à jour ou sous le seuil
+                derniere = _derniere_relance(court, e["lot"].id)
+                if derniere and (maintenant - derniere.date_envoi) < delai:
+                    stats["deja_relances"] += 1
+                    continue
+                statut = envoyer_relance_lot(court, copro, e, syndic_nom)
+                if statut == "envoye":
+                    stats["envoyes"] += 1
+                elif statut == "sans_email":
+                    stats["sans_email"] += 1
+                else:
+                    stats["erreurs"].append(f"Lot {e['lot'].numero}")
+            court.commit()
+        except Exception:
+            court.rollback()
+            raise
+        finally:
+            court.close()
     return stats

@@ -92,14 +92,19 @@ def _destinataires(db: Session) -> list[tuple[User, Copropriete]]:
 
 def _envoyer(db: Session, sujet: str, corps: str) -> bool:
     from app.services import emailer
+    from app.services.envoi_serie import expedition_de
+    # Destinataires et réglages lus d'abord ; la connexion est rendue avant les envois SMTP.
+    destinataires = [(u.email, u.prenom or u.nom or "", expedition_de(copro))
+                     for u, copro in _destinataires(db)]
+    db.commit()
     envoye = False
-    for u, copro in _destinataires(db):
+    for email, prenom, expedition in destinataires:
         try:
-            emailer.envoyer_email(copro, u.email, sujet, f"Bonjour {u.prenom or u.nom or ''},\n\n{corps}\n\n"
+            emailer.envoyer_email(expedition, email, sujet, f"Bonjour {prenom},\n\n{corps}\n\n"
                                   "Détail : Réglages → Serveur → État du serveur.\n\n— Proprietas (supervision)")
             envoye = True
         except Exception as e:  # noqa: BLE001 — une alerte ne doit jamais faire échouer la supervision
-            log.warning("Alerte de supervision non envoyée à %s : %s", u.email, e)
+            log.warning("Alerte de supervision non envoyée à %s : %s", email, e)
     return envoye
 
 

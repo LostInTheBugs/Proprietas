@@ -85,9 +85,17 @@ class Envoi:
     message: str = ""
 
 
-def _session_courte(db):
-    """Nouvelle session sur le moteur de la session appelante (en test : le moteur de test)."""
+def session_courte(db):
+    """Nouvelle session sur le moteur de la session appelante (en test : le moteur de test).
+
+    Sert aux unités de travail du planificateur : une session par copropriété, par sondage,
+    par AG ou par fichier, fermée dès l'unité finie. Elle ne tient aucune connexion tant
+    qu'aucune requête n'est lancée et rend la sienne à chaque `commit`.
+    """
     return sessionmaker(bind=db.get_bind(), autocommit=False, autoflush=False)()
+
+
+_session_courte = session_courte      # nom historique, utilisé dans ce module
 
 
 def envoyer_en_serie(db, charger, enregistrer, envoyer):

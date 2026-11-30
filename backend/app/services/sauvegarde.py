@@ -266,6 +266,9 @@ def exporter(db: Session, copro, stockage, sortie, *, mot_de_passe: str = "",
         "donnees_personnelles": donnees_personnelles, "fichiers_documents": fichiers,
         "protegee": bool(mot_de_passe), "liens_drive": liens_drive,
     }
+    # Toutes les données sont lues : la connexion retourne au pool avant l'écriture de
+    # l'archive et la lecture des documents (S3, WebDAV, disque).
+    db.commit()
     options = {"encryption": pyzipper.WZ_AES} if mot_de_passe else {}
     with pyzipper.AESZipFile(sortie, "w", compression=pyzipper.ZIP_DEFLATED, **options) as z:
         if mot_de_passe:
