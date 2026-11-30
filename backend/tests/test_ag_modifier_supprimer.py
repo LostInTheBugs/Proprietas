@@ -1,8 +1,8 @@
 """Modifier ou supprimer une AG saisie par erreur ou d'essai (demande de Fred, 20/11/2026)."""
 from datetime import date, datetime, timedelta
 
-from app.models.ag import (AG, AgReponse, AgSondage, AgSondageCreneau, AgSondageProposition,
-                           AgSondageReponse, Resolution, Vote, VoteCorrespondance)
+from app.models.ag import (AG, AgReponse, AgSondage, AgSondageDisponibilite, AgSondageProposition,
+                           Resolution, Vote, VoteCorrespondance)
 from app.models.audit import AuditLog
 from app.models.exercice import Exercice
 from tests.conftest import auth
@@ -25,17 +25,19 @@ def test_supprimer_une_ag_et_tout_ce_qui_en_depend(client, db, copro_a, syndic_a
                           "heure_debut": "18:00", "heure_fin": "19:00"}]}}, headers=auth(token_a))
     assert r.status_code == 200, r.text
     ag_sondage_id = r.json()["id"]
-    creneau_id = client.get(f"/api/ag/{ag_sondage_id}/sondage", headers=auth(token_a)) \
-        .json()["propositions"][0]["creneaux"][0]["id"]
+    proposition_id = client.get(f"/api/ag/{ag_sondage_id}/sondage", headers=auth(token_a)) \
+        .json()["propositions"][0]["id"]
     assert client.put(f"/api/ag/{ag_sondage_id}/sondage/mes-disponibilites",
-                      json={"creneau_ids": [creneau_id]}, headers=auth(token_a)).status_code == 200
+                      json={"propositions": [{"proposition_id": proposition_id,
+                                              "intervalles": [{"debut": "18:00", "fin": "19:00"}]}]},
+                      headers=auth(token_a)).status_code == 200
     r = client.delete(f"/api/ag/{ag_id}", headers=auth(token_a))
     assert r.status_code == 200, r.text
     assert client.delete(f"/api/ag/{ag_sondage_id}", headers=auth(token_a)).status_code == 200
     db.expire_all()
     assert db.get(AG, ag_id) is None
     for modele in (AG, Resolution, Vote, AgReponse, VoteCorrespondance, AgSondage,
-                   AgSondageProposition, AgSondageCreneau, AgSondageReponse):
+                   AgSondageProposition, AgSondageDisponibilite):
         assert db.query(modele).count() == 0, modele
     assert db.query(AuditLog).filter(AuditLog.action == "ag_supprimee").count() == 2   # les deux AG
     assert client.get("/api/ag", headers=auth(token_a)).json() == []

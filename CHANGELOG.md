@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.11.070 — 2026-11-30
+
+- Assemblées générales : sondage de dates par intervalles — plages libres à la minute, durée estimée de l'AG pour tout le sondage (60 min par défaut, modifiable tant qu'aucune réponse n'existe), disponibilités saisies en intervalles (ex. 17h30-19h00), débuts candidats classés par nombre de personnes puis tantièmes puis le plus tôt, début retenu par le syndic (l'AG reste en « projet »).
+- Migration : les réponses des sondages à créneaux d'une heure sont converties en intervalles (créneaux contigus fusionnés) ; durée estimée 60 min pour les sondages existants.
+
 ## 2026.11.069 — 2026-11-30
 
 - Assemblées générales : sondage de dates à la création (propositions par plage horaire, créneaux d'une heure, date limite de réponse, disponibilités par copropriétaire, totaux personnes/tantièmes, meilleur créneau, validation par le syndic) ; convocation bloquée tant que la date n'est pas fixée.

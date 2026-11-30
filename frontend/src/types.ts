@@ -320,17 +320,21 @@ export interface SondageResume {
   id: number;
   date_limite: string;
   statut: string; // ouvert | clos
-  creneau_retenu_id: number | null;
+  duree_minutes: number; // durée estimée de l'AG, pour tout le sondage
+  debut_retenu: string | null; // début retenu par le syndic (sondage clos)
 }
 
-export interface SondageCreneau {
-  id: number;
+export interface SondageDebut {
   debut: string;
   fin: string;
   nb_disponibles: number;
   tantiemes_disponibles: number;
   meilleur: boolean;
-  ma_dispo: boolean;
+}
+
+export interface SondageIntervalle {
+  debut: string;
+  fin: string;
 }
 
 export interface SondageProposition {
@@ -338,7 +342,8 @@ export interface SondageProposition {
   date: string;
   heure_debut: string;
   heure_fin: string;
-  creneaux: SondageCreneau[];
+  debuts: SondageDebut[]; // débuts candidats, triés (personnes, tantièmes, plus tôt)
+  mes_intervalles: SondageIntervalle[];
 }
 
 export interface Sondage {
@@ -346,7 +351,8 @@ export interface Sondage {
   ag_id: number;
   date_limite: string;
   statut: string; // ouvert | clos
-  creneau_retenu_id: number | null;
+  duree_minutes: number;
+  debut_retenu: string | null;
   propositions: SondageProposition[];
 }
 

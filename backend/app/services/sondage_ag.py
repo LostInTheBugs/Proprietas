@@ -1,25 +1,30 @@
-"""Sondage de dates d'une AG : propositions, créneaux d'une heure, réponses par personne, agrégats.
+"""Sondage de dates d'une AG : propositions par plage, intervalles de disponibilité, débuts candidats.
 
-Règles retenues (décisions de Fred, tâche 112) :
+Règles retenues (décisions de Fred, tâche 113) :
 
-- meilleur créneau : nombre de personnes disponibles, puis tantièmes généraux, puis le créneau le plus tôt ;
-- date limite avec heure : une réponse est refusée dès que l'instant est atteint (>=) ;
-- après validation d'un créneau, l'AG reste en « projet » : le syndic convoque ensuite ;
-- le syndic ajoute, modifie ou supprime des propositions tant qu'aucune réponse n'existe (409 ensuite) ;
-- une plage a un début libre (16h30 accepté) et une durée en heures entières.
+- une plage a des bornes libres, à la minute : fin > début, et la plage doit contenir une AG de la durée
+  estimée du sondage (422 sinon) ;
+- la durée estimée vaut pour tout le sondage (60 min par défaut) et se modifie tant qu'aucune réponse n'existe ;
+- chaque personne donne des intervalles de disponibilité dans la plage, non chevauchants (422 sinon) ;
+- les débuts candidats d'une proposition sont son début de plage et les débuts des intervalles des réponses ;
+  une personne est disponible pour un début D si un de ses intervalles couvre [D, D + durée] ;
+- meilleur début : nombre de personnes disponibles, puis tantièmes généraux, puis le plus tôt ;
+- le syndic retient n'importe quel début candidat : la date et l'heure de l'AG sont fixées, elle reste en
+  « projet » ;
+- après validation, le sondage est clos ; le syndic ajoute, modifie ou supprime des propositions tant
+  qu'aucune réponse n'existe (409 ensuite).
 """
-from datetime import date as date_type, datetime, time, timedelta
+from datetime import datetime, time, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core import audit
-from app.models.ag import (AG, AgSondage, AgSondageCreneau, AgSondageProposition,
-                           AgSondageReponse)
+from app.models.ag import AG, AgSondage, AgSondageDisponibilite, AgSondageProposition
 from app.models.lot import Lot
-from app.schemas import SondageCreneauOut, SondageOut, SondagePropositionOut
+from app.schemas import IntervalleOut, SondageDebutOut, SondageOut, SondagePropositionOut
 
-DUREE_HEURES = "La plage doit faire un nombre entier d'heures."
+DUREE_PLAGE = "La plage doit être au moins aussi longue que la durée estimée de l'AG."
 
 
 def minutes(hhmm: str) -> int:
@@ -27,22 +32,30 @@ def minutes(hhmm: str) -> int:
     return h * 60 + m
 
 
-def decouper(jour: date_type, heure_debut: str, heure_fin: str) -> list[tuple[datetime, datetime]]:
-    """Créneaux d'une heure d'une plage : 16h-19h → 16-17, 17-18, 18-19."""
-    debut, fin = minutes(heure_debut), minutes(heure_fin)
+def heure(hhmm: str) -> time:
+    h, m = (int(x) for x in hhmm.split(":"))
+    return time(h, m)
+
+
+def bornes(objet) -> tuple[datetime, datetime]:
+    """Bornes d'une plage (proposition stockée ou saisie) : date + heures, à la minute."""
+    return (datetime.combine(objet.date, heure(objet.heure_debut)),
+            datetime.combine(objet.date, heure(objet.heure_fin)))
+
+
+def verifier_plage(objet, duree_minutes: int) -> None:
+    """Fin après le début et plage assez longue pour une AG de la durée estimée (422 sinon)."""
+    debut, fin = bornes(objet)
     if fin <= debut:
         raise HTTPException(422, "La fin de la plage doit être après son début.")
-    if (fin - debut) % 60:
-        raise HTTPException(422, DUREE_HEURES)
-    premier = datetime.combine(jour, time(debut // 60, debut % 60))
-    return [(premier + timedelta(hours=k), premier + timedelta(hours=k + 1))
-            for k in range((fin - debut) // 60)]
+    if fin - debut < timedelta(minutes=duree_minutes):
+        raise HTTPException(422, DUREE_PLAGE)
 
 
 def exiger_date(ag: AG) -> None:
     """Refuse une action qui suppose une date fixée (convocation, PV, présences…)."""
     if ag.date is None:
-        raise HTTPException(422, "La date de l'AG n'est pas fixée : validez un créneau du sondage avant de continuer.")
+        raise HTTPException(422, "La date de l'AG n'est pas fixée : validez un début du sondage avant de continuer.")
 
 
 def libelle_date(ag: AG) -> str:
@@ -56,17 +69,16 @@ def _sondage(ag: AG) -> AgSondage:
 
 
 def _reponses(db: Session, sondage: AgSondage) -> int:
-    return (db.query(AgSondageReponse)
-            .join(AgSondageCreneau, AgSondageReponse.creneau_id == AgSondageCreneau.id)
-            .join(AgSondageProposition, AgSondageCreneau.proposition_id == AgSondageProposition.id)
+    return (db.query(AgSondageDisponibilite)
+            .join(AgSondageProposition, AgSondageDisponibilite.proposition_id == AgSondageProposition.id)
             .filter(AgSondageProposition.sondage_id == sondage.id).count())
 
 
 def exiger_propositions_modifiables(db: Session, sondage: AgSondage) -> None:
-    """Une réponse reçue fige les propositions (409) : les totaux publiés ne bougent plus."""
+    """Une réponse reçue fige les propositions et la durée estimée (409)."""
     if _reponses(db, sondage):
-        raise HTTPException(409, "Des copropriétaires ont déjà répondu : les propositions ne peuvent plus changer. "
-                                 "Annulez leurs réponses pour modifier le sondage.")
+        raise HTTPException(409, "Des copropriétaires ont déjà répondu : le sondage ne peut plus changer. "
+                                 "Annulez leurs réponses pour le modifier.")
 
 
 def _plage_deja_proposee(db: Session, sondage: AgSondage, proposition, sauf_id: int | None = None) -> bool:
@@ -81,24 +93,19 @@ def _plage_deja_proposee(db: Session, sondage: AgSondage, proposition, sauf_id: 
     return q.first() is not None
 
 
-def _poser_creneaux(db: Session, proposition: AgSondageProposition) -> None:
-    for debut, fin in decouper(proposition.date, proposition.heure_debut, proposition.heure_fin):
-        db.add(AgSondageCreneau(proposition_id=proposition.id, debut=debut, fin=fin))
-
-
-def creer(db: Session, ag: AG, date_limite: datetime, propositions) -> AgSondage:
-    """Crée le sondage de l'AG, ses propositions et leurs créneaux d'une heure (atomique avec l'AG)."""
+def creer(db: Session, ag: AG, date_limite: datetime, propositions, duree_minutes: int = 60) -> AgSondage:
+    """Crée le sondage de l'AG et ses propositions (atomique avec l'AG)."""
     if date_limite.tzinfo is not None:
         date_limite = date_limite.replace(tzinfo=None)
-    sondage = AgSondage(ag_id=ag.id, date_limite=date_limite, statut="ouvert", cree_le=datetime.now())
+    for p in propositions:
+        verifier_plage(p, duree_minutes)
+    sondage = AgSondage(ag_id=ag.id, date_limite=date_limite, duree_minutes=duree_minutes,
+                        statut="ouvert", cree_le=datetime.now())
     db.add(sondage)
     db.flush()
     for ordre, p in enumerate(propositions):
-        proposition = AgSondageProposition(sondage_id=sondage.id, date=p.date, heure_debut=p.heure_debut,
-                                           heure_fin=p.heure_fin, ordre=ordre)
-        db.add(proposition)
-        db.flush()
-        _poser_creneaux(db, proposition)
+        db.add(AgSondageProposition(sondage_id=sondage.id, date=p.date, heure_debut=p.heure_debut,
+                                    heure_fin=p.heure_fin, ordre=ordre))
     db.flush()
     return sondage
 
@@ -108,14 +115,12 @@ def ajouter_proposition(db: Session, ag: AG, p) -> AgSondage:
     if sondage.statut != "ouvert":
         raise HTTPException(409, "Le sondage est clos : ses propositions ne changent plus.")
     exiger_propositions_modifiables(db, sondage)
+    verifier_plage(p, sondage.duree_minutes)
     if _plage_deja_proposee(db, sondage, p):
         raise HTTPException(409, "Cette plage est déjà proposée.")
     ordre = max((x.ordre for x in sondage.propositions), default=-1) + 1
-    proposition = AgSondageProposition(sondage_id=sondage.id, date=p.date, heure_debut=p.heure_debut,
-                                       heure_fin=p.heure_fin, ordre=ordre)
-    db.add(proposition)
-    db.flush()
-    _poser_creneaux(db, proposition)
+    db.add(AgSondageProposition(sondage_id=sondage.id, date=p.date, heure_debut=p.heure_debut,
+                                heure_fin=p.heure_fin, ordre=ordre))
     db.flush()
     return sondage
 
@@ -125,14 +130,10 @@ def modifier_proposition(db: Session, proposition: AgSondageProposition, p) -> A
     if sondage.statut != "ouvert":
         raise HTTPException(409, "Le sondage est clos : ses propositions ne changent plus.")
     exiger_propositions_modifiables(db, sondage)
+    verifier_plage(p, sondage.duree_minutes)
     if _plage_deja_proposee(db, sondage, p, sauf_id=proposition.id):
         raise HTTPException(409, "Cette plage est déjà proposée.")
-    # Les créneaux d'une plage sont recalculés : ils n'ont aucune réponse (sinon 409 ci-dessus).
-    for creneau in list(proposition.creneaux):
-        db.delete(creneau)
-    db.flush()
     proposition.date, proposition.heure_debut, proposition.heure_fin = p.date, p.heure_debut, p.heure_fin
-    _poser_creneaux(db, proposition)
     db.flush()
     return sondage
 
@@ -149,13 +150,49 @@ def supprimer_proposition(db: Session, proposition: AgSondageProposition) -> AgS
     return sondage
 
 
+def modifier_duree(db: Session, ag: AG, duree_minutes: int) -> AgSondage:
+    """Durée estimée de l'AG pour tout le sondage, tant qu'aucune réponse n'existe (409 ensuite)."""
+    sondage = _sondage(ag)
+    if sondage.statut != "ouvert":
+        raise HTTPException(409, "Le sondage est clos : sa durée estimée ne change plus.")
+    exiger_propositions_modifiables(db, sondage)
+    for p in sondage.propositions:
+        debut, fin = bornes(p)
+        if fin - debut < timedelta(minutes=duree_minutes):
+            raise HTTPException(422, f"La plage du {p.date:%d/%m/%Y} ({p.heure_debut}–{p.heure_fin}) est plus "
+                                     f"courte que la durée estimée ({duree_minutes} min).")
+    sondage.duree_minutes = duree_minutes
+    db.flush()
+    return sondage
+
+
 def possede_un_lot(db: Session, copro_id: int, personne_id: int) -> bool:
     return db.query(Lot).filter(Lot.copropriete_id == copro_id,
                                 Lot.proprietaire_id == personne_id).first() is not None
 
 
-def repondre(db: Session, ag: AG, personne, creneau_ids: list[int]) -> AgSondage:
-    """Remplace atomiquement les disponibilités de cette personne pour ce sondage."""
+def _intervalles(proposition: AgSondageProposition, entrees) -> list[tuple[datetime, datetime]]:
+    """Intervalle saisis pour une proposition : dans la plage, fin après début, sans chevauchement."""
+    debut_plage, fin_plage = bornes(proposition)
+    out = []
+    for i in entrees:
+        debut = datetime.combine(proposition.date, heure(i.debut))
+        fin = datetime.combine(proposition.date, heure(i.fin))
+        if fin <= debut:
+            raise HTTPException(422, "Chaque intervalle doit finir après son début.")
+        if debut < debut_plage or fin > fin_plage:
+            raise HTTPException(422, f"Un intervalle sort de la plage du {proposition.date:%d/%m/%Y} "
+                                     f"({proposition.heure_debut}–{proposition.heure_fin}).")
+        out.append((debut, fin))
+    out.sort()
+    for (_, fin), (debut, _) in zip(out, out[1:]):
+        if debut < fin:
+            raise HTTPException(422, "Vos intervalles de disponibilité ne doivent pas se chevaucher.")
+    return out
+
+
+def repondre(db: Session, ag: AG, personne, propositions) -> AgSondage:
+    """Remplace atomiquement les intervalles de disponibilité de cette personne pour ce sondage."""
     sondage = _sondage(ag)
     if sondage.statut != "ouvert":
         raise HTTPException(422, "Le sondage est clos : les réponses ne sont plus acceptées.")
@@ -163,52 +200,79 @@ def repondre(db: Session, ag: AG, personne, creneau_ids: list[int]) -> AgSondage
         raise HTTPException(422, "La date limite du sondage est dépassée : les réponses ne sont plus acceptées.")
     if not possede_un_lot(db, ag.copropriete_id, personne.id):
         raise HTTPException(403, "Seul un copropriétaire de l'immeuble peut répondre au sondage.")
-    ids = sorted(set(creneau_ids))
-    creneaux = []
-    if ids:
-        creneaux = (db.query(AgSondageCreneau)
-                    .join(AgSondageProposition, AgSondageCreneau.proposition_id == AgSondageProposition.id)
-                    .filter(AgSondageCreneau.id.in_(ids), AgSondageProposition.sondage_id == sondage.id)
-                    .all())
-        if len(creneaux) != len(ids):
-            raise HTTPException(422, "Créneau inconnu pour ce sondage.")
-    tous = (db.query(AgSondageCreneau.id)
-            .join(AgSondageProposition, AgSondageCreneau.proposition_id == AgSondageProposition.id)
-            .filter(AgSondageProposition.sondage_id == sondage.id))
-    db.query(AgSondageReponse).filter(AgSondageReponse.creneau_id.in_(tous),
-                                      AgSondageReponse.personne_id == personne.id) \
+    connues = {p.id: p for p in sondage.propositions}
+    ids = [e.proposition_id for e in propositions]
+    if any(i not in connues for i in ids):
+        raise HTTPException(422, "Proposition inconnue pour ce sondage.")
+    if len(set(ids)) != len(ids):
+        raise HTTPException(422, "Proposition indiquée deux fois.")
+    db.query(AgSondageDisponibilite).filter(
+        AgSondageDisponibilite.proposition_id.in_(list(connues)),
+        AgSondageDisponibilite.personne_id == personne.id) \
         .delete(synchronize_session=False)
     maintenant = datetime.now()
-    for c in creneaux:
-        db.add(AgSondageReponse(creneau_id=c.id, personne_id=personne.id, repondu_le=maintenant))
+    for entree in propositions:
+        for debut, fin in _intervalles(connues[entree.proposition_id], entree.intervalles):
+            db.add(AgSondageDisponibilite(proposition_id=entree.proposition_id, personne_id=personne.id,
+                                          debut=debut, fin=fin, repondu_le=maintenant))
     db.flush()
     return sondage
 
 
-def valider(db: Session, ag: AG, creneau_id: int, user, request=None) -> AgSondage:
-    """Fixe la date de l'AG sur le créneau retenu, clôt le sondage ; l'AG reste en « projet »."""
+def debuts_candidats(proposition: AgSondageProposition, duree_minutes: int) -> list[datetime]:
+    """Début de plage et débuts d'intervalles où une AG de la durée estimée tient dans la plage."""
+    debut_plage, fin_plage = bornes(proposition)
+    duree = timedelta(minutes=duree_minutes)
+    candidats = {debut_plage} | {d.debut for d in proposition.disponibilites}
+    return sorted(d for d in candidats if debut_plage <= d and d + duree <= fin_plage)
+
+
+def debuts_possibles(proposition: AgSondageProposition, duree_minutes: int,
+                     tantiemes: dict[int, int]) -> list[SondageDebutOut]:
+    """Débuts candidats avec personnes et tantièmes disponibles, triés : personnes, tantièmes, plus tôt."""
+    duree = timedelta(minutes=duree_minutes)
+    debuts = []
+    for debut in debuts_candidats(proposition, duree_minutes):
+        fin = debut + duree
+        personnes = {d.personne_id for d in proposition.disponibilites
+                     if d.personne_id in tantiemes and d.debut <= debut and d.fin >= fin}
+        debuts.append(SondageDebutOut(debut=debut, fin=fin, nb_disponibles=len(personnes),
+                                      tantiemes_disponibles=sum(tantiemes[p] for p in personnes)))
+    debuts.sort(key=lambda x: (-x.nb_disponibles, -x.tantiemes_disponibles, x.debut))
+    for d in debuts:
+        if d.nb_disponibles:
+            d.meilleur = True
+            break
+    return debuts
+
+
+def valider(db: Session, ag: AG, proposition_id: int, debut: datetime, user, request=None) -> AgSondage:
+    """Retient un début candidat, fixe la date de l'AG et clôt le sondage ; l'AG reste en « projet »."""
     sondage = _sondage(ag)
     if sondage.statut == "clos":
         raise HTTPException(409, "Le sondage est déjà clos.")
-    creneau = (db.query(AgSondageCreneau)
-               .join(AgSondageProposition, AgSondageCreneau.proposition_id == AgSondageProposition.id)
-               .filter(AgSondageCreneau.id == creneau_id, AgSondageProposition.sondage_id == sondage.id)
-               .first())
-    if creneau is None:
-        raise HTTPException(404, "Créneau introuvable pour ce sondage.")
-    ag.date = creneau.debut.date()
-    ag.heure = creneau.debut.strftime("%H:%M")
+    proposition = next((p for p in sondage.propositions if p.id == proposition_id), None)
+    if proposition is None:
+        raise HTTPException(404, "Proposition introuvable pour ce sondage.")
+    if debut.tzinfo is not None:
+        debut = debut.replace(tzinfo=None)
+    if debut not in debuts_candidats(proposition, sondage.duree_minutes):
+        raise HTTPException(422, "Ce début n'est pas un début possible de cette proposition : il faut le début "
+                                 "de la plage ou le début d'un intervalle de disponibilité, et la durée estimée "
+                                 "doit tenir dans la plage.")
+    ag.date = debut.date()
+    ag.heure = debut.strftime("%H:%M")
     sondage.statut = "clos"
-    sondage.creneau_retenu_id = creneau.id
+    sondage.debut_retenu = debut
     sondage.valide_le = datetime.now()
     audit.enregistrer(db, "ag_sondage_valide", user=user, copro_id=ag.copropriete_id, request=request,
-                      detail=f"AG du {libelle_date(ag)} : créneau du {creneau.debut:%d/%m/%Y %H:%M} retenu")
+                      detail=f"AG du {libelle_date(ag)} : début du {debut:%d/%m/%Y %H:%M} retenu")
     db.flush()
     return sondage
 
 
 def etat(db: Session, ag: AG, user) -> SondageOut:
-    """Sondage complet : totaux par créneau (personnes distinctes, tantièmes généraux) et meilleur créneau."""
+    """Sondage complet : débuts candidats par proposition (personnes, tantièmes, meilleur) et mes intervalles."""
     sondage = _sondage(ag)
     # Tantièmes généraux par personne : la somme des tantièmes de tous ses lots de la copropriété.
     tantiemes: dict[int, int] = {}
@@ -216,30 +280,14 @@ def etat(db: Session, ag: AG, user) -> SondageOut:
         if lot.proprietaire_id:
             tantiemes[lot.proprietaire_id] = tantiemes.get(lot.proprietaire_id, 0) + (lot.tantiemes or 0)
     propositions = []
-    tous: list[SondageCreneauOut] = []
     for p in sorted(sondage.propositions, key=lambda x: (x.date, x.heure_debut, x.ordre or 0)):
-        creneaux = []
-        for c in sorted(p.creneaux, key=lambda x: x.debut):
-            personnes = {r.personne_id for r in c.reponses if r.personne_id in tantiemes}
-            out = SondageCreneauOut(
-                id=c.id, debut=c.debut, fin=c.fin,
-                nb_disponibles=len(personnes),
-                tantiemes_disponibles=sum(tantiemes[pid] for pid in personnes),
-                ma_dispo=bool(user is not None and any(r.personne_id == user.id for r in c.reponses)),
-            )
-            creneaux.append(out)
-            tous.append(out)
-        propositions.append(SondagePropositionOut(id=p.id, date=p.date, heure_debut=p.heure_debut,
-                                                  heure_fin=p.heure_fin, creneaux=creneaux))
-    # Meilleur créneau : plus de personnes, puis plus de tantièmes, puis le plus tôt (tri par début croissant,
-    # comparaison stricte : à égalité, le premier — donc le plus tôt — est gardé).
-    meilleur = None
-    for c in sorted(tous, key=lambda x: x.debut):
-        if c.nb_disponibles and (meilleur is None or
-                                 (c.nb_disponibles, c.tantiemes_disponibles) >
-                                 (meilleur.nb_disponibles, meilleur.tantiemes_disponibles)):
-            meilleur = c
-    if meilleur is not None:
-        meilleur.meilleur = True
+        mes = []
+        if user is not None:
+            mes = [IntervalleOut(debut=d.debut, fin=d.fin)
+                   for d in sorted(p.disponibilites, key=lambda x: x.debut) if d.personne_id == user.id]
+        propositions.append(SondagePropositionOut(
+            id=p.id, date=p.date, heure_debut=p.heure_debut, heure_fin=p.heure_fin,
+            debuts=debuts_possibles(p, sondage.duree_minutes, tantiemes), mes_intervalles=mes))
     return SondageOut(id=sondage.id, ag_id=ag.id, date_limite=sondage.date_limite, statut=sondage.statut,
-                      creneau_retenu_id=sondage.creneau_retenu_id, propositions=propositions)
+                      duree_minutes=sondage.duree_minutes, debut_retenu=sondage.debut_retenu,
+                      propositions=propositions)

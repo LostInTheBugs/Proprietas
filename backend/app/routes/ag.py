@@ -27,7 +27,7 @@ from app.schemas import (
     ModeleResolutionOut, ResolutionsTypesIn,
     MaReponseOut, PersonneCourteOut, PresenceIn, PresencesOut, ReponseAgIn,
     AGIn, AGUpdateIn, AGOut, ResolutionIn, ResolutionOut, VoteIn, VoteOut, ResolutionResult,
-    PropositionIn, SondageOut, SondageResumeOut, DisposIn, ValidationCreneauIn,
+    PropositionIn, SondageOut, SondageResumeOut, DisposIn, ValidationDebutIn, DureeIn,
     InvitationOut, InvitationsResult,
 )
 
@@ -66,7 +66,8 @@ def _ag_out(db: Session, ag: AG) -> AGOut:
         rappel_jours=ag.rappel_jours or 0, convocation_envoyee=bool(ag.convocation_envoyee),
         lien_visio=ag.lien_visio or "",
         sondage=SondageResumeOut(id=s.id, date_limite=s.date_limite, statut=s.statut,
-                                 creneau_retenu_id=s.creneau_retenu_id) if s is not None else None,
+                                 duree_minutes=s.duree_minutes, debut_retenu=s.debut_retenu)
+        if s is not None else None,
         resolutions=[_resolution_out(db, r) for r in sorted(ag.resolutions, key=lambda x: x.numero)],
     )
 
@@ -189,7 +190,8 @@ def create_ag(data: AGIn, db: Session = Depends(get_db), user: User = Depends(re
     db.add(ag)
     db.flush()
     if data.mode_date == "sondage":
-        sondage_ag.creer(db, ag, data.sondage.date_limite, data.sondage.propositions)
+        sondage_ag.creer(db, ag, data.sondage.date_limite, data.sondage.propositions,
+                          data.sondage.duree_minutes)
     db.commit()
     db.refresh(ag)
     return _ag_out(db, ag)
@@ -213,14 +215,14 @@ def update_ag(ag_id: int, data: AGUpdateIn, request: Request, db: Session = Depe
               user: User = Depends(require_syndic)):
     """Correction d'une AG (date, heure, type, statut, lieu, notes, e-mail automatique). Une approbation des comptes
     votée à cette AG suit sa nouvelle date. Tant que le sondage de dates est ouvert, la date se fixe en validant un
-    créneau (pas à la main) et l'AG ne peut pas être convoquée sans date."""
+    début (pas à la main) et l'AG ne peut pas être convoquée sans date."""
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
     approuves = _approbations_de(db, ag)
     avant = f"{ag.type_ag} du {sondage_ag.libelle_date(ag)}"
     sondage_ouvert = ag.mode_date == "sondage" and ag.sondage is not None and ag.sondage.statut == "ouvert"
     if sondage_ouvert and data.date is not None and data.date != ag.date:
-        raise HTTPException(422, "Le sondage de dates est ouvert : la date se fixe en validant un créneau, pas à la main.")
+        raise HTTPException(422, "Le sondage de dates est ouvert : la date se fixe en validant un début, pas à la main.")
     if data.statut == "convoquee" and (data.date or ag.date) is None:
         sondage_ag.exiger_date(ag)
     if data.type_ag == CONSULTATION and ag.type_ag != CONSULTATION:
@@ -252,7 +254,7 @@ def update_ag(ag_id: int, data: AGUpdateIn, request: Request, db: Session = Depe
 
 @router.delete("/ag/{ag_id}")
 def delete_ag(ag_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
-    """Supprime une AG saisie par erreur (ou d'essai) avec tout ce qui en dépend : résolutions et votes, créneaux,
+    """Supprime une AG saisie par erreur (ou d'essai) avec tout ce qui en dépend : résolutions et votes, sondage de dates,
     e-mails d'information, réponses et pouvoirs, votes par correspondance, notifications du PV. Une approbation
     des comptes votée à cette AG est retirée de l'exercice."""
     from app.models.ag import VoteCorrespondance
@@ -468,29 +470,40 @@ def _proposition_de(db: Session, proposition_id: int, copro: Copropriete) -> AgS
 
 @router.get("/ag/{ag_id}/sondage", response_model=SondageOut)
 def lire_sondage(ag_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Sondage de dates : propositions, créneaux d'une heure, totaux personnes/tantièmes, meilleur créneau."""
+    """Sondage de dates : propositions, débuts candidats (personnes, tantièmes), mes intervalles."""
     ag = get_owned(db, AG, ag_id, get_or_create_copro(db, user), label="AG")
+    return sondage_ag.etat(db, ag, user)
+
+
+@router.put("/ag/{ag_id}/sondage/duree", response_model=SondageOut)
+def modifier_duree_sondage(ag_id: int, data: DureeIn, db: Session = Depends(get_db),
+                          user: User = Depends(require_syndic)):
+    """Durée estimée de l'AG pour tout le sondage, modifiable tant qu'aucune réponse n'existe (409)."""
+    ag = get_owned(db, AG, ag_id, get_or_create_copro(db, user), label="AG")
+    sondage_ag.modifier_duree(db, ag, data.duree_minutes)
+    db.commit()
+    db.refresh(ag)
     return sondage_ag.etat(db, ag, user)
 
 
 @router.put("/ag/{ag_id}/sondage/mes-disponibilites", response_model=SondageOut)
 def repondre_sondage(ag_id: int, data: DisposIn, db: Session = Depends(get_db),
                      user: User = Depends(get_current_user)):
-    """Remplace les disponibilités du copropriétaire connecté (liste vide = tout décocher)."""
+    """Remplace les intervalles de disponibilité du copropriétaire connecté (liste vide = tout effacer)."""
     ag = get_owned(db, AG, ag_id, get_or_create_copro(db, user), label="AG")
-    sondage_ag.repondre(db, ag, user, data.creneau_ids)
+    sondage_ag.repondre(db, ag, user, data.propositions)
     db.commit()
     db.refresh(ag)
     return sondage_ag.etat(db, ag, user)
 
 
 @router.post("/ag/{ag_id}/sondage/valider", response_model=AGOut)
-def valider_sondage(ag_id: int, data: ValidationCreneauIn, request: Request, db: Session = Depends(get_db),
+def valider_sondage(ag_id: int, data: ValidationDebutIn, request: Request, db: Session = Depends(get_db),
                     user: User = Depends(require_syndic)):
-    """Fixe la date de l'AG sur le créneau retenu et clôt le sondage ; l'AG reste en « projet »."""
+    """Fixe la date de l'AG sur le début retenu et clôt le sondage ; l'AG reste en « projet »."""
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
-    sondage_ag.valider(db, ag, data.creneau_id, user, request)
+    sondage_ag.valider(db, ag, data.proposition_id, data.debut, user, request)
     db.commit()
     db.refresh(ag)
     return _ag_out(db, ag)

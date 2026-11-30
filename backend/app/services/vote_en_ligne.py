@@ -42,7 +42,7 @@ def ouvrir(db: Session, r: Resolution) -> None:
     if ag.type_ag == "consultation_ecrite":
         raise HTTPException(422, "Une consultation écrite ne se vote pas en séance.")
     if ag.date is None:
-        raise HTTPException(422, "La date de l'AG n'est pas fixée : validez un créneau du sondage avant d'ouvrir le vote.")
+        raise HTTPException(422, "La date de l'AG n'est pas fixée : validez un début du sondage avant d'ouvrir le vote.")
     if ag.date > date.today():
         raise HTTPException(422, f"L'assemblée a lieu le {ag.date:%d/%m/%Y} : le vote s'ouvre le jour de la séance.")
     autre = ouverte(ag)
