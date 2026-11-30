@@ -135,7 +135,6 @@ def test_ag_resolution_creneau_chain_isole(client, token_a, token_b):
     ag_sondage = r.json()
     s = client.get(f"/api/ag/{ag_sondage['id']}/sondage", headers=auth(token_a)).json()
     proposition_id = s["propositions"][0]["id"]
-    creneau_id = s["propositions"][0]["creneaux"][0]["id"]
 
     # B : tout est 404 sur la chaîne AG → résolution → créneau
     assert client.put(f"/api/ag/{ag['id']}", json={"date": "2026-01-01"}, headers=auth(token_b)).status_code == 404
@@ -144,9 +143,12 @@ def test_ag_resolution_creneau_chain_isole(client, token_a, token_b):
     assert client.delete(f"/api/resolutions/{res['id']}", headers=auth(token_b)).status_code == 404
     assert client.get(f"/api/ag/{ag_sondage['id']}/sondage", headers=auth(token_b)).status_code == 404
     assert client.put(f"/api/ag/{ag_sondage['id']}/sondage/mes-disponibilites",
-                      json={"creneau_ids": [creneau_id]}, headers=auth(token_b)).status_code == 404
+                      json={"propositions": [{"proposition_id": proposition_id,
+                                              "intervalles": [{"debut": "16:00", "fin": "17:00"}]}]},
+                      headers=auth(token_b)).status_code == 404
     assert client.post(f"/api/ag/{ag_sondage['id']}/sondage/valider",
-                       json={"creneau_id": creneau_id}, headers=auth(token_b)).status_code == 404
+                       json={"proposition_id": proposition_id, "debut": "2026-03-10T16:00:00"},
+                       headers=auth(token_b)).status_code == 404
     assert client.put(f"/api/sondage-propositions/{proposition_id}",
                       json={"date": "2026-03-10", "heure_debut": "17:00", "heure_fin": "19:00"},
                       headers=auth(token_b)).status_code == 404

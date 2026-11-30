@@ -5,7 +5,7 @@ from app.models.exercice import Exercice, BudgetLine
 from app.models.appel import AppelFonds, AppelLot
 from app.models.mouvement import Mouvement
 from app.models.ag import (AG, Resolution, Vote, AgReponse, VoteCorrespondance, AgSondage,
-                           AgSondageProposition, AgSondageCreneau, AgSondageReponse)
+                           AgSondageProposition, AgSondageDisponibilite)
 from app.models.document import Document
 from app.models.carnet import Entretien
 from app.models.invitation import Invitation
@@ -28,7 +28,7 @@ from app.models.supervision import Incident, MesureServeur
 __all__ = [
     "User", "UserCopro", "Copropriete", "Lot", "Exercice", "BudgetLine",
     "AppelFonds", "AppelLot", "Mouvement", "AG", "Resolution", "Vote",
-    "AgSondage", "AgSondageProposition", "AgSondageCreneau", "AgSondageReponse", "AgReponse", "CleRepartition", "CleLot", "Document", "Entretien", "Invitation", "Relance",
+    "AgSondage", "AgSondageProposition", "AgSondageDisponibilite", "AgReponse", "CleRepartition", "CleLot", "Document", "Entretien", "Invitation", "Relance",
     "Travaux", "Contact", "Contrat", "AuditLog", "InstanceState", "ActeRecouvrement",
     "NotificationPV", "EtatReprise", "EtatRepriseLigne", "LigneReleve", "Mutation", "Message", "VoteCorrespondance", "Mandat", "MesureServeur", "Incident",
 ]

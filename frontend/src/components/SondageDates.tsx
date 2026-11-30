@@ -1,22 +1,34 @@
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { AG, Sondage, SondageProposition } from "../types";
 import { fmtDate, fmtDateTime } from "../types";
 import { Badge, Button } from "./ui";
 
+/** « 2027-01-12T17:30:00 » → « 17:30 ». */
+function hm(x: string): string {
+  return x.slice(11, 16);
+}
+
+/** Nombre de débuts candidats affichés d'emblée par proposition (les meilleurs). */
+const DEBUTS_AFFICHES = 5;
+
 /**
- * Sondage de dates d'une AG : propositions par plage, créneaux d'une heure, cases de disponibilité du
- * copropriétaire connecté, totaux personnes/tantièmes et meilleur créneau (repère, jamais choisi d'office).
+ * Sondage de dates d'une AG : plages libres à la minute, durée estimée de l'AG pour tout le sondage,
+ * intervalles de disponibilité du copropriétaire connecté, débuts candidats classés (personnes, tantièmes)
+ * et début retenu par le syndic (l'AG reste en « projet »).
  */
 export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError }: {
   agId: number; ag: AG; isSyndic: boolean; onAgChanged: () => void; onError: (e: string) => void;
 }) {
   const [sondage, setSondage] = useState<Sondage | null>(null);
   const [proprietaire, setProprietaire] = useState(false);
-  const [choix, setChoix] = useState<number[]>([]);
+  const [dispos, setDispos] = useState<Record<number, { debut: string; fin: string }[]>>({});
   const [busy, setBusy] = useState(false);
   const [edition, setEdition] = useState<{ id: number | null; date: string; heure_debut: string; heure_fin: string } | null>(null);
   const [busyPlage, setBusyPlage] = useState(false);
+  const [duree, setDuree] = useState("60");
+  const [busyDuree, setBusyDuree] = useState(false);
+  const [tousLesDebuts, setTousLesDebuts] = useState<Record<number, boolean>>({});
 
   const load = useCallback(async () => {
     if (!ag.sondage) { setSondage(null); return; }
@@ -26,7 +38,10 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
     ]);
     setSondage(s);
     setProprietaire(moi.coproprietaire);
-    setChoix(s.propositions.flatMap((p) => p.creneaux.filter((c) => c.ma_dispo).map((c) => c.id)));
+    setDuree(String(s.duree_minutes));
+    setDispos(Object.fromEntries(s.propositions.map((p) => [
+      p.id, p.mes_intervalles.map((i) => ({ debut: hm(i.debut), fin: hm(i.fin) })),
+    ])));
   }, [agId, ag.sondage]);
   useEffect(() => { load().catch(() => {}); }, [load]);
 
@@ -35,39 +50,69 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
   const clos = sondage.statut === "clos";
   const limitePassee = new Date(sondage.date_limite).getTime() <= Date.now();
   const verrouille = clos || limitePassee;
-  const retenu = sondage.propositions.flatMap((p) => p.creneaux).find((c) => c.id === sondage.creneau_retenu_id);
-  // Une réponse existe dès qu'un créneau compte au moins une personne : le serveur refuse alors toute
-  // modification des plages (409), donc l'écran n'affiche plus les boutons.
-  const reponsesExistent = sondage.propositions.some((p) => p.creneaux.some((c) => c.nb_disponibles > 0));
-  const plagesModifiables = isSyndic && !clos && !reponsesExistent;
+  // Une réponse existe dès qu'un début candidat compte au moins une personne : le serveur refuse alors toute
+  // modification des plages et de la durée (409), donc l'écran n'affiche plus les boutons.
+  const reponsesExistent = sondage.propositions.some((p) =>
+    p.debuts.some((d) => d.nb_disponibles > 0) || p.mes_intervalles.length > 0);
+  const plagesModifiables = isSyndic && !clos && !reponsesExistent && !limitePassee;
 
-  function basculer(id: number) {
-    setChoix((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
+  function majIntervalles(pid: number, i: number, champ: "debut" | "fin", valeur: string) {
+    setDispos((d) => ({
+      ...d,
+      [pid]: (d[pid] ?? []).map((x, j) => (j === i ? { ...x, [champ]: valeur } : x)),
+    }));
+  }
+
+  function ajouterIntervalle(pid: number) {
+    const p = sondage?.propositions.find((x) => x.id === pid);
+    setDispos((d) => ({ ...d, [pid]: [...(d[pid] ?? []), { debut: p?.heure_debut ?? "16:00", fin: p?.heure_fin ?? "19:00" }] }));
+  }
+
+  function retirerIntervalle(pid: number, i: number) {
+    setDispos((d) => ({ ...d, [pid]: (d[pid] ?? []).filter((_, j) => j !== i) }));
   }
 
   async function enregistrer() {
     setBusy(true);
     try {
-      const s = await api.put<Sondage>(`/ag/${agId}/sondage/mes-disponibilites`, { creneau_ids: choix });
+      const s = await api.put<Sondage>(`/ag/${agId}/sondage/mes-disponibilites`, {
+        propositions: sondage!.propositions.map((p) => ({
+          proposition_id: p.id,
+          intervalles: (dispos[p.id] ?? []).map((i) => ({ debut: i.debut, fin: i.fin })),
+        })),
+      });
       setSondage(s);
-      setChoix(s.propositions.flatMap((p) => p.creneaux.filter((c) => c.ma_dispo).map((c) => c.id)));
+      setDispos(Object.fromEntries(s.propositions.map((p) => [
+        p.id, p.mes_intervalles.map((i) => ({ debut: hm(i.debut), fin: hm(i.fin) })),
+      ])));
     } catch (e) {
-      onError(e instanceof Error ? e.message : "Erreur");
+      onError(e instanceof Error ? e.message : "Erreur"); // 422 du serveur (hors plage, chevauchement), tel quel
     } finally {
       setBusy(false);
     }
   }
 
-  async function retenir(creneauId: number) {
-    const c = sondage?.propositions.flatMap((p) => p.creneaux).find((x) => x.id === creneauId);
-    if (!c) return;
-    if (!confirm(`Retenir le créneau du ${fmtDateTime(c.debut)} ? L'AG sera fixée à cette date et le sondage clos ; `
-      + "les copropriétaires ne pourront plus répondre.")) return;
+  async function retenir(p: SondageProposition, debut: string) {
+    if (!confirm(`Retenir le début du ${fmtDateTime(debut)} (AG de ${sondage?.duree_minutes} min) ? `
+      + "L'AG sera fixée à cette date et le sondage clos ; les copropriétaires ne pourront plus répondre.")) return;
     try {
-      await api.post(`/ag/${agId}/sondage/valider`, { creneau_id: creneauId });
+      await api.post(`/ag/${agId}/sondage/valider`, { proposition_id: p.id, debut });
       onAgChanged();
     } catch (e) {
       onError(e instanceof Error ? e.message : "Erreur");
+    }
+  }
+
+  async function enregistrerDuree() {
+    setBusyDuree(true);
+    try {
+      const s = await api.put<Sondage>(`/ag/${agId}/sondage/duree`, { duree_minutes: Number(duree) });
+      setSondage(s);
+      setDuree(String(s.duree_minutes));
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Erreur"); // 409 / 422 du serveur, tels quels
+    } finally {
+      setBusyDuree(false);
     }
   }
 
@@ -90,7 +135,7 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
       if (edition.id === null) await api.post<Sondage>(`/ag/${agId}/sondage/propositions`, plage);
       else await api.put<Sondage>(`/sondage-propositions/${edition.id}`, plage);
       setEdition(null);
-      await load(); // rechargement du sondage : plages et créneaux à jour
+      await load(); // rechargement du sondage : plages et débuts à jour
     } catch (err) {
       onError(err instanceof Error ? err.message : "Erreur"); // 409 et 422 du serveur, affichés tels quels
     } finally {
@@ -112,7 +157,7 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold text-slate-700">📅 Sondage de dates — disponibilités</p>
         <Badge color={clos ? "green" : limitePassee ? "amber" : "indigo"}>
@@ -120,18 +165,34 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
         </Badge>
       </div>
       <p className="text-xs text-slate-500">
-        Réponses jusqu'au <b>{fmtDateTime(sondage.date_limite)}</b>.
-        {clos && retenu && <> Créneau retenu : <b>{fmtDateTime(retenu.debut)}</b> — l'AG est fixée à cette date.</>}
+        Réponses jusqu'au <b>{fmtDateTime(sondage.date_limite)}</b>. AG estimée à <b>{sondage.duree_minutes} min</b> :
+        un début n'est possible que si l'AG tient entièrement dans la plage.
+        {clos && sondage.debut_retenu && <> Début retenu : <b>{fmtDateTime(sondage.debut_retenu)}</b> — l'AG est fixée à cette date.</>}
         {!clos && limitePassee && " La date limite est passée : les réponses ne sont plus modifiables."}
-        {!verrouille && " Chaque créneau coché est une heure où vous êtes disponible."}
+        {!verrouille && " Indiquez vos intervalles de disponibilité (ex. 17h30-19h00)."}
       </p>
 
       {isSyndic && (
-        <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+        <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-sm">
+              <span className="mb-1 block font-medium text-slate-600">Durée estimée de l'AG (minutes)</span>
+              <input type="number" min={1} value={duree} disabled={!plagesModifiables}
+                onChange={(e) => setDuree(e.target.value)}
+                className="w-28 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+            </label>
+            {plagesModifiables && (
+              <Button variant="secondary" className="px-2.5 py-1.5 text-xs" disabled={busyDuree}
+                onClick={enregistrerDuree}>
+                {busyDuree ? "Enregistrement…" : "Enregistrer la durée"}
+              </Button>
+            )}
+          </div>
           {plagesModifiables && !edition && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-slate-500">
-                Tant qu'aucune réponse n'existe, vous pouvez ajouter, modifier ou supprimer les plages horaires.
+                Tant qu'aucune réponse n'existe, vous pouvez modifier la durée et ajouter, modifier ou supprimer les
+                plages horaires. Chaque plage doit contenir une AG de cette durée.
               </p>
               <Button variant="secondary" className="px-2.5 py-1.5 text-xs" onClick={nouvellePlage}>
                 + Ajouter une plage
@@ -140,7 +201,7 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
           )}
           {!plagesModifiables && !clos && (
             <p className="text-xs text-slate-500">
-              🔒 Sondage figé : des copropriétaires ont déjà répondu, les plages horaires ne peuvent plus changer.
+              🔒 Sondage figé : des copropriétaires ont déjà répondu, la durée et les plages horaires ne peuvent plus changer.
             </p>
           )}
           {edition && (
@@ -174,76 +235,110 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-lg border border-slate-200">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-slate-100 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-              <th className="px-3 py-2 font-medium">Créneau</th>
-              <th className="px-3 py-2 text-center font-medium">Personnes</th>
-              <th className="px-3 py-2 text-center font-medium">Tantièmes</th>
-              {proprietaire && !verrouille && <th className="px-3 py-2 text-center font-medium">Je suis dispo</th>}
-              {isSyndic && !clos && <th className="px-3 py-2" />}
-            </tr>
-          </thead>
-          <tbody>
-            {sondage.propositions.map((p) => (
-              <Fragment key={p.id}>
-                <tr className="bg-slate-50">
-                  <td colSpan={proprietaire && !verrouille ? 4 : 3} className="px-3 py-1.5 text-xs font-semibold text-slate-600">
-                    {fmtDate(p.date)} · {p.heure_debut}–{p.heure_fin}
-                  </td>
-                  {isSyndic && !clos && (
-                    <td className="px-2 py-1.5 text-right">
-                      {plagesModifiables && (
-                        <div className="flex justify-end gap-1">
-                          <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={busyPlage}
-                            onClick={() => editerPlage(p)}>
-                            Modifier
-                          </Button>
-                          <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={busyPlage}
-                            onClick={() => supprimerPlage(p)}>
-                            Supprimer
-                          </Button>
-                        </div>
-                      )}
-                    </td>
-                  )}
-                </tr>
-                {p.creneaux.map((c) => (
-                  <tr key={c.id} className={`border-b border-slate-50 last:border-0 ${c.meilleur ? "bg-indigo-50" : ""}`}>
-                    <td className="whitespace-nowrap px-3 py-2 text-slate-700">
-                      {c.debut.slice(11, 16)}–{c.fin.slice(11, 16)}
-                      {c.meilleur && <span className="ml-2"><Badge color="indigo">Meilleur créneau</Badge></span>}
-                    </td>
-                    <td className="px-3 py-2 text-center tabular-nums text-slate-700">{c.nb_disponibles}</td>
-                    <td className="px-3 py-2 text-center tabular-nums text-slate-700">{c.tantiemes_disponibles} ‰</td>
-                    {proprietaire && !verrouille && (
-                      <td className="px-3 py-2 text-center">
-                        <input type="checkbox" checked={choix.includes(c.id)} onChange={() => basculer(c.id)}
-                          className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-                      </td>
-                    )}
-                    {isSyndic && !clos && (
-                      <td className="px-2 py-2 text-right">
-                        <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => retenir(c.id)}>
-                          Retenir ce créneau
-                        </Button>
-                      </td>
-                    )}
+      {sondage.propositions.map((p) => {
+        const affiches = tousLesDebuts[p.id] ? p.debuts : p.debuts.slice(0, DEBUTS_AFFICHES);
+        const reste = p.debuts.length - affiches.length;
+        return (
+          <div key={p.id} className="rounded-lg border border-slate-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-t-lg bg-slate-50 px-3 py-2">
+              <p className="text-sm font-semibold text-slate-700">
+                {fmtDate(p.date)} · {p.heure_debut}–{p.heure_fin}
+                <span className="ml-2 text-xs font-normal text-slate-500">
+                  {p.debuts.length} début{p.debuts.length > 1 ? "s" : ""} possible{p.debuts.length > 1 ? "s" : ""} ·
+                  AG de {sondage.duree_minutes} min
+                </span>
+              </p>
+              {isSyndic && !clos && plagesModifiables && (
+                <div className="flex gap-1">
+                  <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={busyPlage}
+                    onClick={() => editerPlage(p)}>
+                    Modifier la plage
+                  </Button>
+                  <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={busyPlage}
+                    onClick={() => supprimerPlage(p)}>
+                    Supprimer
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
+                    <th className="px-3 py-2 font-medium">Début possible</th>
+                    <th className="px-3 py-2 text-center font-medium">Personnes</th>
+                    <th className="px-3 py-2 text-center font-medium">Tantièmes</th>
+                    {isSyndic && !clos && <th className="px-3 py-2" />}
                   </tr>
+                </thead>
+                <tbody>
+                  {affiches.map((d) => (
+                    <tr key={d.debut} className={`border-b border-slate-50 last:border-0 ${d.meilleur ? "bg-indigo-50" : ""}`}>
+                      <td className="whitespace-nowrap px-3 py-2 text-slate-700">
+                        {hm(d.debut)}–{hm(d.fin)}
+                        {d.meilleur && <span className="ml-2"><Badge color="indigo">Meilleur début</Badge></span>}
+                      </td>
+                      <td className="px-3 py-2 text-center tabular-nums text-slate-700">{d.nb_disponibles}</td>
+                      <td className="px-3 py-2 text-center tabular-nums text-slate-700">{d.tantiemes_disponibles} ‰</td>
+                      {isSyndic && !clos && (
+                        <td className="px-2 py-2 text-right">
+                          <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => retenir(p, d.debut)}>
+                            Retenir ce début
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {reste > 0 && (
+              <div className="px-3 py-1.5">
+                <Button variant="ghost" className="px-1.5 py-0.5 text-xs"
+                  onClick={() => setTousLesDebuts((t) => ({ ...t, [p.id]: true }))}>
+                  Voir les {reste} autres débuts possibles
+                </Button>
+              </div>
+            )}
+
+            {proprietaire && !verrouille && (
+              <div className="space-y-2 border-t border-slate-100 px-3 py-2">
+                <p className="text-xs font-medium text-slate-600">Mes intervalles de disponibilité</p>
+                {(dispos[p.id] ?? []).map((iv, i) => (
+                  <div key={i} className="flex flex-wrap items-center gap-2">
+                    <input type="time" value={iv.debut} onChange={(e) => majIntervalles(p.id, i, "debut", e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+                    <span className="text-xs text-slate-500">à</span>
+                    <input type="time" value={iv.fin} onChange={(e) => majIntervalles(p.id, i, "fin", e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+                    <Button variant="ghost" className="px-1.5 py-0.5 text-xs text-red-600"
+                      onClick={() => retirerIntervalle(p.id, i)}>
+                      ✕
+                    </Button>
+                  </div>
                 ))}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                <Button variant="secondary" className="px-2.5 py-1 text-xs" onClick={() => ajouterIntervalle(p.id)}>
+                  + Ajouter un intervalle
+                </Button>
+                {(dispos[p.id] ?? []).length === 0 && (
+                  <p className="text-xs text-slate-500">Aucun intervalle : vous serez compté indisponible sur cette plage.</p>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
 
       {proprietaire && !verrouille && (
         <div className="flex items-center gap-2">
           <Button variant="secondary" className="px-2.5 py-1.5 text-xs" disabled={busy} onClick={enregistrer}>
             {busy ? "Enregistrement…" : "Enregistrer mes disponibilités"}
           </Button>
-          <span className="text-xs text-slate-500">Le jeu complet remplace vos réponses précédentes.</span>
+          <span className="text-xs text-slate-500">
+            Vos intervalles doivent rester dans la plage et ne pas se chevaucher ; le jeu complet remplace vos réponses
+            précédentes.
+          </span>
         </div>
       )}
       {!proprietaire && !isSyndic && (

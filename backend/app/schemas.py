@@ -814,7 +814,7 @@ def _minutes(hhmm: str) -> int:
 
 
 class PropositionIn(BaseModel):
-    """Plage proposée par le syndic : un début libre (16h30 accepté), une durée en heures entières."""
+    """Plage proposée par le syndic : bornes libres à la minute (16h30 accepté)."""
     date: date
     heure_debut: str
     heure_fin: str
@@ -832,13 +832,15 @@ class PropositionIn(BaseModel):
         debut, fin = _minutes(self.heure_debut), _minutes(self.heure_fin)
         if fin <= debut:
             raise ValueError("La fin de la plage doit être après son début")
-        if (fin - debut) % 60:
-            raise ValueError("La plage doit faire un nombre entier d'heures")
         return self
+
+
+DUREE_ESTIMEE_POSITIVE = "La durée estimée de l'AG doit être positive (en minutes)"
 
 
 class SondageIn(BaseModel):
     date_limite: datetime
+    duree_minutes: int = 60
     propositions: List[PropositionIn]
 
     @field_validator("propositions")
@@ -848,22 +850,41 @@ class SondageIn(BaseModel):
             raise ValueError("Proposez au moins une plage horaire")
         return v
 
+    @field_validator("duree_minutes")
+    @classmethod
+    def _duree_positive(cls, v):
+        if v <= 0:
+            raise ValueError(DUREE_ESTIMEE_POSITIVE)
+        return v
+
+    @model_validator(mode="after")
+    def _plages_assez_longues(self):
+        for p in self.propositions:
+            if _minutes(p.heure_fin) - _minutes(p.heure_debut) < self.duree_minutes:
+                raise ValueError("La plage doit être au moins aussi longue que la durée estimée de l'AG")
+        return self
+
 
 class SondageResumeOut(BaseModel):
     id: int
     date_limite: datetime
     statut: str = "ouvert"
-    creneau_retenu_id: Optional[int] = None
+    duree_minutes: int = 60
+    debut_retenu: Optional[datetime] = None
 
 
-class SondageCreneauOut(BaseModel):
-    id: int
+class SondageDebutOut(BaseModel):
+    """Début d'AG possible : personnes et tantièmes disponibles pour la durée estimée."""
     debut: datetime
     fin: datetime
     nb_disponibles: int = 0
     tantiemes_disponibles: int = 0
     meilleur: bool = False
-    ma_dispo: bool = False
+
+
+class IntervalleOut(BaseModel):
+    debut: datetime
+    fin: datetime
 
 
 class SondagePropositionOut(BaseModel):
@@ -871,7 +892,8 @@ class SondagePropositionOut(BaseModel):
     date: date
     heure_debut: str
     heure_fin: str
-    creneaux: List[SondageCreneauOut] = []
+    debuts: List[SondageDebutOut] = []
+    mes_intervalles: List[IntervalleOut] = []
 
 
 class SondageOut(BaseModel):
@@ -879,16 +901,47 @@ class SondageOut(BaseModel):
     ag_id: int
     date_limite: datetime
     statut: str = "ouvert"
-    creneau_retenu_id: Optional[int] = None
+    duree_minutes: int = 60
+    debut_retenu: Optional[datetime] = None
     propositions: List[SondagePropositionOut] = []
 
 
+class IntervalleIn(BaseModel):
+    debut: str
+    fin: str
+
+    @field_validator("debut", "fin")
+    @classmethod
+    def _heure_ok(cls, v):
+        v = (v or "").strip()
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v):
+            raise ValueError("Heure attendue au format HH:MM")
+        return v
+
+
+class PropositionDispoIn(BaseModel):
+    proposition_id: int
+    intervalles: List[IntervalleIn] = []
+
+
 class DisposIn(BaseModel):
-    creneau_ids: List[int] = []
+    propositions: List[PropositionDispoIn] = []
 
 
-class ValidationCreneauIn(BaseModel):
-    creneau_id: int
+class ValidationDebutIn(BaseModel):
+    proposition_id: int
+    debut: datetime
+
+
+class DureeIn(BaseModel):
+    duree_minutes: int
+
+    @field_validator("duree_minutes")
+    @classmethod
+    def _duree_positive(cls, v):
+        if v <= 0:
+            raise ValueError(DUREE_ESTIMEE_POSITIVE)
+        return v
 
 
 class _AgChamps(BaseModel):

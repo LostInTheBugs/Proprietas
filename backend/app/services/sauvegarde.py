@@ -63,8 +63,8 @@ TABLES = [
     "coproprietes", "users", "user_coproprietes", "contacts", "contrats", "lots", "cles_repartition", "cles_lots",
     "exercices",
     "budget_lines", "etats_reprise", "etats_reprise_lignes", "soldes_bancaires", "appels_fonds", "appels_lots", "documents",
-    "releve_lignes", "mutations", "mouvements", "ags", "ag_sondages", "ag_sondage_propositions", "ag_sondage_creneaux",
-    "ag_sondage_reponses", "resolutions", "votes", "invitations",
+    "releve_lignes", "mutations", "mouvements", "ags", "ag_sondages", "ag_sondage_propositions",
+    "ag_sondage_disponibilites", "resolutions", "votes", "invitations",
     "ag_reponses", "votes_correspondance", "notifications_pv", "carnet_entretien", "travaux", "relances", "actes_recouvrement", "messages",
     "mandats",
 ]
@@ -95,8 +95,7 @@ PAR_PARENT = {
     "etats_reprise_lignes": ("etat_id", "etats_reprise"),
     "ag_sondages": ("ag_id", "ags"),
     "ag_sondage_propositions": ("sondage_id", "ag_sondages"),
-    "ag_sondage_creneaux": ("proposition_id", "ag_sondage_propositions"),
-    "ag_sondage_reponses": ("creneau_id", "ag_sondage_creneaux"),
+    "ag_sondage_disponibilites": ("proposition_id", "ag_sondage_propositions"),
     "resolutions": ("ag_id", "ags"),
     "votes": ("resolution_id", "resolutions"),
     "invitations": ("ag_id", "ags"),
@@ -438,16 +437,6 @@ def importer(db: Session, contenu: io.BufferedIOBase, importeur, stockage, mot_d
             if cible is not None:
                 t = _table(nom)
                 db.execute(t.update().where(t.c.id == nid).values(**{k: cible}))
-        # `ag_sondages.creneau_retenu_id` n'a pas de clé étrangère (cycle table créneaux ↔ sondage) : la
-        # référence est renumérotée ici, une fois les créneaux importés.
-        ts = _table("ag_sondages")
-        for ligne in donnees.get("ag_sondages") or []:
-            if ligne.get("creneau_retenu_id") is None:
-                continue
-            sondage_id = remap["ag_sondages"].get(ligne.get("id"))
-            creneau_id = remap["ag_sondage_creneaux"].get(ligne["creneau_retenu_id"])
-            if sondage_id and creneau_id:
-                db.execute(ts.update().where(ts.c.id == sondage_id).values(creneau_retenu_id=creneau_id))
         nouvelle_copro = next(iter(remap["coproprietes"].values()))
         # Nom déjà pris sur l'instance (restauration à côté de l'original) : on le distingue.
         tc = _table("coproprietes")

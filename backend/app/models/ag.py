@@ -31,10 +31,10 @@ class AG(Base):
 
 
 class AgSondage(Base):
-    """Sondage de dates d'une AG : propositions par plage horaire, créneaux d'une heure, réponses par personne.
+    """Sondage de dates d'une AG : propositions par plage, intervalles de disponibilité, début retenu.
 
-    Une ligne au plus par AG. `creneau_retenu_id` n'a pas de FK SQL (cycle tables créneaux ↔ sondage) : le
-    service vérifie que le créneau appartient bien à ce sondage.
+    Une ligne au plus par AG. La durée estimée de l'AG vaut pour tout le sondage ; `debut_retenu` est
+    l'heure de début retenue par le syndic (le service vérifie qu'elle appartient à une proposition).
     """
     __tablename__ = "ag_sondages"
     __table_args__ = (UniqueConstraint("ag_id", name="uq_ag_sondages_ag"),)
@@ -42,7 +42,9 @@ class AgSondage(Base):
     ag_id = Column(Integer, ForeignKey("ags.id", ondelete="CASCADE"), nullable=False)
     date_limite = Column(DateTime, nullable=False)          # date ET heure : refus dès que l'instant est atteint
     statut = Column(String, nullable=False, default="ouvert", server_default="ouvert")   # ouvert | clos
-    creneau_retenu_id = Column(Integer, nullable=True)
+    # Durée estimée de l'AG, en minutes : une AG de cette durée doit tenir dans chaque plage proposée.
+    duree_minutes = Column(Integer, nullable=False, default=60, server_default="60")
+    debut_retenu = Column(DateTime, nullable=True)          # début d'AG retenu par le syndic (sondage clos)
     cree_le = Column(DateTime, nullable=False, default=datetime.now)
     valide_le = Column(DateTime, nullable=True)
 
@@ -52,7 +54,7 @@ class AgSondage(Base):
 
 
 class AgSondageProposition(Base):
-    """Plage proposée par le syndic (ex. 12/01 16h-19h), découpée en créneaux d'une heure."""
+    """Plage proposée par le syndic (ex. 12/01 16h-19h) : bornes libres, à la minute."""
     __tablename__ = "ag_sondage_propositions"
     __table_args__ = (UniqueConstraint("sondage_id", "date", "heure_debut", "heure_fin",
                                        name="uq_ag_sondage_propositions_plage"),)
@@ -64,35 +66,24 @@ class AgSondageProposition(Base):
     ordre = Column(Integer, nullable=False, default=0)
 
     sondage = relationship("AgSondage", back_populates="propositions")
-    creneaux = relationship("AgSondageCreneau", back_populates="proposition",
-                            cascade="all, delete-orphan", order_by="AgSondageCreneau.debut")
+    disponibilites = relationship("AgSondageDisponibilite", back_populates="proposition",
+                                  cascade="all, delete-orphan", order_by="AgSondageDisponibilite.debut")
 
 
-class AgSondageCreneau(Base):
-    """Créneau d'une heure d'une proposition ; les réponses des personnes cochées."""
-    __tablename__ = "ag_sondage_creneaux"
-    __table_args__ = (UniqueConstraint("proposition_id", "debut", name="uq_ag_sondage_creneaux_debut"),)
+class AgSondageDisponibilite(Base):
+    """Intervalle de disponibilité d'une personne pour une proposition (ex. 17h30-19h00)."""
+    __tablename__ = "ag_sondage_disponibilites"
+    __table_args__ = (UniqueConstraint("proposition_id", "personne_id", "debut",
+                                       name="uq_ag_sondage_disponibilites_debut"),)
     id = Column(Integer, primary_key=True)
     proposition_id = Column(Integer, ForeignKey("ag_sondage_propositions.id", ondelete="CASCADE"),
                             nullable=False, index=True)
+    personne_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     debut = Column(DateTime, nullable=False)
     fin = Column(DateTime, nullable=False)
-
-    proposition = relationship("AgSondageProposition", back_populates="creneaux")
-    reponses = relationship("AgSondageReponse", back_populates="creneau", cascade="all, delete-orphan")
-
-
-class AgSondageReponse(Base):
-    """Disponibilité d'une personne (compte) pour un créneau : une ligne par personne et par créneau coché."""
-    __tablename__ = "ag_sondage_reponses"
-    __table_args__ = (UniqueConstraint("creneau_id", "personne_id",
-                                       name="uq_ag_sondage_reponses_creneau_personne"),)
-    id = Column(Integer, primary_key=True)
-    creneau_id = Column(Integer, ForeignKey("ag_sondage_creneaux.id", ondelete="CASCADE"), nullable=False, index=True)
-    personne_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     repondu_le = Column(DateTime, nullable=False)
 
-    creneau = relationship("AgSondageCreneau", back_populates="reponses")
+    proposition = relationship("AgSondageProposition", back_populates="disponibilites")
     personne = relationship("User")
 
 

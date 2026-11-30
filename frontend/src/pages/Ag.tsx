@@ -527,6 +527,8 @@ function AgModal({ initial, onClose, onSaved, onError }: {
   const [propositions, setPropositions] = useState<{ date: string; debut: string; fin: string }[]>([
     { date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), debut: "16:00", fin: "19:00" },
   ]);
+  // Durée estimée de l'AG : une AG de cette durée doit tenir dans chaque plage proposée.
+  const [duree, setDuree] = useState("60");
   const [typeAg, setTypeAg] = useState(initial?.type_ag ?? "annuelle");
   const [statut, setStatut] = useState(initial?.statut ?? "projet");
   const [lieu, setLieu] = useState(initial?.lieu ?? "");
@@ -546,13 +548,13 @@ function AgModal({ initial, onClose, onSaved, onError }: {
     setPropositions((ps) => ps.map((p, j) => (j === i ? { ...p, ...champs } : p)));
   }
 
-  /** Début libre (16h30 accepté), durée en heures entières (16h-18h30 refusé). */
+  /** Bornes libres à la minute : fin après le début, et plage au moins aussi longue que la durée estimée. */
   function plageValide(p: { date: string; debut: string; fin: string }) {
     if (!p.date || !p.debut || !p.fin) return false;
     const [hd, md] = p.debut.split(":").map(Number);
     const [hf, mf] = p.fin.split(":").map(Number);
-    const duree = (hf * 60 + mf) - (hd * 60 + md);
-    return duree > 0 && duree % 60 === 0;
+    const minutes = (hf * 60 + mf) - (hd * 60 + md);
+    return minutes > 0 && minutes >= Number(duree);
   }
 
   async function save() {
@@ -565,13 +567,14 @@ function AgModal({ initial, onClose, onSaved, onError }: {
         if (!dateLimite) { onError("Indiquez la date limite des réponses."); return; }
         if (!propositions.length) { onError("Proposez au moins une plage horaire."); return; }
         if (!propositions.every(plageValide)) {
-          onError("Chaque plage doit finir après son début et durer un nombre entier d'heures.");
+          onError("Chaque plage doit finir après son début et contenir la durée estimée de l'AG.");
           return;
         }
         const ag = await api.post<{ id: number }>("/ag", {
           ...commun, statut: "projet", mode_date: "sondage",
           sondage: {
             date_limite: dateLimite,
+            duree_minutes: Number(duree),
             propositions: propositions.map((p) => ({ date: p.date, heure_debut: p.debut, heure_fin: p.fin })),
           },
         });
@@ -625,9 +628,11 @@ function AgModal({ initial, onClose, onSaved, onError }: {
               onClick={() => setPropositions((ps) => [...ps, { date: ps[0]?.date ?? "", debut: "16:00", fin: "19:00" }])}>
               + Proposition
             </Button>
+            <Input label="Durée estimée de l'AG (minutes)" type="number" min={1} value={duree}
+              onChange={(e) => setDuree(e.target.value)} />
             <p className="text-xs text-slate-500">
-              Une plage de 16h à 19h devient trois créneaux d'une heure (16h-17h, 17h-18h, 18h-19h). Le début peut
-              être à la demi-heure (16h30-18h30) ; la durée doit être un nombre entier d'heures.
+              Début et fin libres, à la minute (16h30-19h10). Une AG de la durée estimée doit tenir dans chaque
+              plage : les copropriétaires indiqueront ensuite leurs intervalles de disponibilité.
             </p>
           </div>
         )}
