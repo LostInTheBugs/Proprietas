@@ -336,12 +336,13 @@ function AgExtras({ agId, ag, lots, isSyndic, onAgChanged, onError }: {
       {ag.type_ag !== "consultation_ecrite" && <MaReponseAg agId={agId} visio={!!ag.lien_visio} onError={onError} />}
       {isSyndic && ag.type_ag !== "consultation_ecrite" &&
         <PresencesSyndic key={revPresences} agId={agId} visio={!!ag.lien_visio} onError={onError} />}
-      {isSyndic && ag.type_ag !== "consultation_ecrite" && (
+      {/* Sans date, correspondance et notifications du PV n'ont pas d'objet : le serveur les refuse (422). */}
+      {isSyndic && ag.type_ag !== "consultation_ecrite" && ag.date != null && (
         <CorrespondanceSyndic agId={agId} resolutions={ag.resolutions}
           onChanged={() => { setRevPresences((x) => x + 1); load(); }} onError={onError} />
       )}
 
-      {isSyndic && ag.resolutions.length > 0 && <NotificationsPVPanel agId={agId} onError={onError} />}
+      {isSyndic && ag.date != null && ag.resolutions.length > 0 && <NotificationsPVPanel agId={agId} onError={onError} />}
 
     </div>
   );
@@ -537,7 +538,11 @@ function AgModal({ initial, onClose, onSaved, onError }: {
   // Sondage encore ouvert : la date se fixe en validant un début, pas dans ce formulaire.
   const sondageOuvert = initial?.mode_date === "sondage" && initial?.sondage?.statut === "ouvert";
   // AG annuelle : résolutions types (pré-cochées : celles de chaque année) — à la création seulement.
-  const [modele, choix, setChoix] = useModele(typeAg === "annuelle" && !initial && mode === "fixe" ? date : "");
+  // AG annuelle : le modèle suit le jour de l'AG (date fixe) ou le premier jour proposé au sondage — le
+  // serveur calcule les résolutions types sur ce même jour (services/sondage_ag.py, jour_modele).
+  const premierJourPropose = [...propositions].map((p) => p.date).filter((d) => !!d).sort()[0] ?? "";
+  const [modele, choix, setChoix] = useModele(
+    typeAg === "annuelle" && !initial ? (mode === "sondage" ? premierJourPropose : date) : "");
   // Consultation écrite réservée aux petites copropriétés (art. 41-8 et 41-12) : null = inconnu.
   const [petite, setPetite] = useState<boolean | null>(null);
   useEffect(() => {

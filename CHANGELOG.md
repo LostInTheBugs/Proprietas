@@ -1,3 +1,8 @@
+## 2026.11.071 — 2026-11-30
+
+- Assemblées générales : créer une AG annuelle en sondage de dates n'affiche plus « La date de l'AG n'est pas fixée » — les résolutions types pré-cochées sont ajoutées à la suite du POST /api/ag, calculées sur le premier jour proposé au sondage (le formulaire affiche le même modèle) ; l'AG reste en « projet », sans date.
+- Sondage de dates : sans date, les panneaux « Vote par correspondance » et « Notification du PV » ne sont plus chargés (le serveur les refuse) ; la garde de date reste en place pour la convocation, le PV, les présences et le vote en ligne.
+
 # Changelog
 
 ## 2026.11.070 — 2026-11-30
