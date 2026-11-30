@@ -1,7 +1,7 @@
 {
   "name": "proprietas-frontend",
   "private": true,
-  "version": "2026.11.070",
+  "version": "2026.11.071",
   "type": "module",
   "scripts": {
     "dev": "vite",

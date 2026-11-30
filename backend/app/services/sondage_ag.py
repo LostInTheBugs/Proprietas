@@ -14,7 +14,7 @@ Règles retenues (décisions de Fred, tâche 113) :
 - après validation, le sondage est clos ; le syndic ajoute, modifie ou supprime des propositions tant
   qu'aucune réponse n'existe (409 ensuite).
 """
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -60,6 +60,19 @@ def exiger_date(ag: AG) -> None:
 
 def libelle_date(ag: AG) -> str:
     return ag.date.strftime("%d/%m/%Y") if ag.date else "date à définir"
+
+
+def jour_modele(ag: AG) -> date:
+    """Jour de référence des résolutions types quand l'AG n'a pas encore de date.
+
+    L'AG se tiendra dans les plages proposées au sondage : c'est l'année de la première proposition qui
+    décide des exercices à approuver (exercice écoulé, budget suivant). À défaut de proposition :
+    aujourd'hui.
+    """
+    if ag.date is not None:
+        return ag.date
+    jours = [p.date for p in (ag.sondage.propositions if ag.sondage else [])]
+    return min(jours) if jours else date.today()
 
 
 def _sondage(ag: AG) -> AgSondage:

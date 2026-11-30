@@ -155,11 +155,15 @@ def modeles(db: Session, copro, jour: date) -> list[dict]:
     return out
 
 
-def ajouter(db: Session, copro, ag: AG, codes: list[str]) -> list[Resolution]:
-    """Crée les résolutions types choisies, numérotées à la suite des résolutions de l'AG."""
+def ajouter(db: Session, copro, ag: AG, codes: list[str], jour: date | None = None) -> list[Resolution]:
+    """Crée les résolutions types choisies, numérotées à la suite des résolutions de l'AG.
+
+    `jour` : jour de référence du modèle ; par défaut la date de l'AG. La route fournit le premier jour
+    proposé au sondage quand l'AG n'a pas encore de date (services/sondage_ag.py, jour_modele).
+    """
     if ag.type_ag == "consultation_ecrite":
         raise HTTPException(422, "Les résolutions types sont celles d'une assemblée générale, pas d'une consultation écrite.")
-    disponibles = {r["code"]: r for r in modeles(db, copro, ag.date)}
+    disponibles = {r["code"]: r for r in modeles(db, copro, jour or ag.date)}
     inconnus = [c for c in codes if c not in disponibles]
     if inconnus:
         raise HTTPException(422, f"Résolution type inconnue : {', '.join(inconnus)}.")

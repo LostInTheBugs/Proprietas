@@ -164,8 +164,10 @@ def ajouter_resolutions_types(ag_id: int, data: ResolutionsTypesIn, db: Session 
     from app.services import modele_ag
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
-    sondage_ag.exiger_date(ag)                 # le modèle annuel a besoin du jour de l'AG
-    crees = modele_ag.ajouter(db, copro, ag, data.codes)
+    # AG en sondage sans date : le modèle se calcule sur le premier jour proposé (l'écran fait de même).
+    # Cette route ne suppose pas la date fixée (préparer l'ordre du jour avant de convoquer est normal) ;
+    # tout ce qui la suppose (convocation, PV, présences…) reste gardé.
+    crees = modele_ag.ajouter(db, copro, ag, data.codes, jour=sondage_ag.jour_modele(ag))
     db.commit()
     return [_resolution_out(db, r) for r in crees]
 
