@@ -36,5 +36,4 @@ def apercu(data: MessageIn, db: Session = Depends(get_db), user: User = Depends(
 def envoyer(data: MessageIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     copro = get_or_create_copro(db, user)
     m = messages.envoyer(db, copro, data, user, request)
-    db.commit()
-    return {"id": m.id, "nb_envoyes": m.nb_envoyes, "erreurs": [x for x in m.erreurs.split("\n") if x]}
+    return {"id": m.id, "nb_envoyes": m.nb_envoyes, "erreurs": m.erreurs}

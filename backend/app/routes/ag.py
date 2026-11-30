@@ -18,10 +18,10 @@ from app.routes.copro import get_or_create_copro
 from app.services.country_rules import calculer_statut_resolution, refus_consultation_ecrite, MAJORITES
 from app.services.regime import regime_copro
 from app.core import audit
-from app.services import presences, sondage_ag
+from app.services import envoi_serie, presences, sondage_ag
 from app.routes.documents import _content_disposition
 from app.services.emailer import (envoyer_email, convocation_sujet, convocation_texte, pv_email_texte,
-                                  EmailError, adresse_publique)
+                                  adresse_publique)
 from app.services.pv_pdf import generer_pv_pdf
 from app.schemas import (
     ModeleResolutionOut, ResolutionsTypesIn,
@@ -596,49 +596,60 @@ def list_invitations(ag_id: int, db: Session = Depends(get_db), user: User = Dep
 
 
 def envoyer_convocations(db: Session, ag: AG, copro: Copropriete, syndic_nom: str, marquer_envoyee: bool = True) -> InvitationsResult:
-    """E-mail d'INFORMATION sur l'AG aux propriétaires ayant une adresse (pas une notification)."""
+    """E-mail d'INFORMATION sur l'AG aux propriétaires ayant une adresse (pas une notification).
+
+    Lecture courte (destinataires, textes, liens), envois hors session, puis invitations
+    enregistrées dans une session courte : aucune connexion tenue pendant le SMTP (issue #125).
+    """
     sondage_ag.exiger_date(ag)          # rien ne part tant que la date n'est pas fixée
-    lots = db.query(Lot).filter(Lot.copropriete_id == copro.id).all()
-    proprietaires = {}
-    for lot in lots:
-        if lot.proprietaire_id:
-            proprietaires[lot.proprietaire_id] = True
-    personnes = db.query(User).filter(User.id.in_(list(proprietaires.keys()))).all() if proprietaires else []
+    ag_id, marquer = ag.id, marquer_envoyee
 
-    sujet = convocation_sujet(copro, ag)
-    base = adresse_publique(copro).rstrip("/")
+    def charger(session):
+        lots = session.query(Lot).filter(Lot.copropriete_id == copro.id).all()
+        proprietaires = {lot.proprietaire_id for lot in lots if lot.proprietaire_id}
+        personnes = session.query(User).filter(User.id.in_(proprietaires)).all() if proprietaires else []
 
-    envoyes = 0
-    sans_email = 0
-    erreurs = []
-    for p in personnes:
-        if not p.email:
-            sans_email += 1
-            continue
-        # Lien personnel « J'ai bien reçu ce message » (seulement si l'adresse publique est connue).
-        jeton = secrets.token_urlsafe(24)
-        lien = f"{base}/api/ag/confirmation/{jeton}" if base else ""
-        corps = convocation_texte(copro, ag, ag.resolutions, syndic_nom, lien_confirmation=lien)
-        try:
-            envoyer_email(copro, p.email, sujet, corps)
-            statut = "envoye"
-            message = ""
-        except EmailError as e:
-            statut = "erreur"
-            message = str(e)
-            erreurs.append(f"{p.nom}: {e}")
-        inv = Invitation(
-            ag_id=ag.id, personne_id=p.id,
-            date_envoi=datetime.now(), statut=statut, message=message,
-            jeton=jeton if statut == "envoye" and lien else None,
+        sujet = convocation_sujet(copro, ag)
+        base = adresse_publique(copro).rstrip("/")
+        courriels, sans_email = [], 0
+        for p in personnes:
+            if not p.email:
+                sans_email += 1
+                continue
+            # Lien personnel « J'ai bien reçu ce message » (seulement si l'adresse publique est connue).
+            jeton = secrets.token_urlsafe(24)
+            lien = f"{base}/api/ag/confirmation/{jeton}" if base else ""
+            corps = convocation_texte(copro, ag, ag.resolutions, syndic_nom, lien_confirmation=lien)
+            courriels.append(envoi_serie.Courriel(
+                destinataire=envoi_serie.Destinataire(p.id, p.nom, p.email),
+                sujet=sujet, corps=corps,
+                donnees={"jeton": jeton if lien else ""},
+            ))
+        return envoi_serie.Preparation(
+            expedition=envoi_serie.expedition_de(copro), courriels=courriels,
+            contexte={"sans_email": sans_email},
         )
-        db.add(inv)
-        if statut == "envoye":
-            envoyes += 1
-    if marquer_envoyee:
-        ag.convocation_envoyee = True
-    db.commit()
-    return InvitationsResult(envoyes=envoyes, sans_email=sans_email, erreurs=erreurs)
+
+    def enregistrer(session, preparation, envois):
+        envoyes, erreurs = 0, []
+        for e in envois:
+            if e.statut == "envoye":
+                envoyes += 1
+            else:
+                erreurs.append(f"{e.courriel.destinataire.nom}: {e.message}")
+            session.add(Invitation(
+                ag_id=ag_id, personne_id=e.courriel.destinataire.personne_id,
+                date_envoi=datetime.now(), statut=e.statut, message=e.message,
+                jeton=(e.courriel.donnees.get("jeton") or None) if e.statut == "envoye" else None,
+            ))
+        if marquer:
+            objet = session.get(AG, ag_id)
+            if objet is not None:
+                objet.convocation_envoyee = True
+        return InvitationsResult(envoyes=envoyes, sans_email=preparation.contexte["sans_email"],
+                                 erreurs=erreurs)
+
+    return envoi_serie.envoyer_en_serie(db, charger, enregistrer, envoyer_email)
 
 
 def _page(titre: str, texte: str, formulaire: str = "") -> HTMLResponse:
@@ -967,30 +978,35 @@ def envoyer_pv(ag_id: int, db: Session = Depends(get_db), user: User = Depends(r
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
     sondage_ag.exiger_date(ag)
-    pdf = generer_pv_pdf(copro, ag, db)
-    nom_fichier = f"PV_AG_{ag.date.strftime('%Y-%m-%d')}.pdf"
+    syndic_nom = user.nom or "Le syndic"
 
-    lots = db.query(Lot).filter(Lot.copropriete_id == copro.id).all()
-    proprietaires = {lot.proprietaire_id for lot in lots if lot.proprietaire_id}
-    personnes = db.query(User).filter(User.id.in_(proprietaires)).all() if proprietaires else []
+    def charger(session):
+        pdf = generer_pv_pdf(copro, ag, session)
+        contenu = pdf.getvalue()
+        nom_fichier = f"PV_AG_{ag.date.strftime('%Y-%m-%d')}.pdf"
 
-    type_label = _TYPE_AG_LABEL.get(ag.type_ag, "l'assemblée générale")
-    corps = pv_email_texte(copro, ag, user.nom or "Le syndic")
-    sujet = f"Information : PV de {type_label} — {copro.nom} ({ag.date.strftime('%d/%m/%Y')})"
+        lots = session.query(Lot).filter(Lot.copropriete_id == copro.id).all()
+        proprietaires = {lot.proprietaire_id for lot in lots if lot.proprietaire_id}
+        personnes = session.query(User).filter(User.id.in_(proprietaires)).all() if proprietaires else []
 
-    envoyes = 0
-    sans_email = 0
-    erreurs = []
-    for p in personnes:
-        if not p.email:
-            sans_email += 1
-            continue
-        try:
-            envoyer_email(copro, p.email, sujet, corps, [(nom_fichier, pdf.getvalue(), "application/pdf")])
-            envoyes += 1
-        except EmailError as e:
-            erreurs.append(f"{p.nom}: {e}")
-    return InvitationsResult(envoyes=envoyes, sans_email=sans_email, erreurs=erreurs)
+        type_label = _TYPE_AG_LABEL.get(ag.type_ag, "l'assemblée générale")
+        corps = pv_email_texte(copro, ag, syndic_nom)
+        sujet = f"Information : PV de {type_label} — {copro.nom} ({ag.date.strftime('%d/%m/%Y')})"
+        courriels = [envoi_serie.Courriel(
+            destinataire=envoi_serie.Destinataire(p.id, p.nom, p.email), sujet=sujet, corps=corps,
+            pieces_jointes=((nom_fichier, contenu, "application/pdf"),),
+        ) for p in personnes if p.email]
+        return envoi_serie.Preparation(
+            expedition=envoi_serie.expedition_de(copro), courriels=courriels,
+            contexte={"sans_email": len(personnes) - len(courriels)},
+        )
+
+    def enregistrer(session, preparation, envois):
+        erreurs = [f"{e.courriel.destinataire.nom}: {e.message}" for e in envois if e.statut == "erreur"]
+        return InvitationsResult(envoyes=len(envois) - len(erreurs),
+                                 sans_email=preparation.contexte["sans_email"], erreurs=erreurs)
+
+    return envoi_serie.envoyer_en_serie(db, charger, enregistrer, envoyer_email)
 
 
 _TYPE_AG_LABEL = {

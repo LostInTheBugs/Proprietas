@@ -8,11 +8,11 @@ from app.core.deps import get_current_user, require_syndic
 from app.models.user import User
 from app.models.lot import Lot
 from app.services.soldes import totaux_lot
-from app.services import ensembles
+from app.services import ensembles, envoi_serie
 from app.models.relance import Relance
 from app.models.copropriete import Copropriete
 from app.routes.copro import get_or_create_copro
-from app.services.emailer import envoyer_email, relance_texte, EmailError
+from app.services.emailer import envoyer_email, relance_texte
 from app.schemas import RelanceLotOut, RelanceEnvoiIn, RelanceOut, InvitationsResult
 
 router = APIRouter(prefix="/api/relances", tags=["relances"])
@@ -64,6 +64,40 @@ def liste_etat(db: Session = Depends(get_db), user: User = Depends(get_current_u
     return out
 
 
+def _preparer_relance(copro: Copropriete, e: dict, syndic_nom: str):
+    """Relance d'un lot prête à partir (données simples), ou None si le lot n'a pas d'adresse."""
+    p = e["personne"]
+    if not p or not p.email:
+        return None
+    libelle = e.get("libelle", f"Lot {e['lot'].numero}")
+    corps = relance_texte(
+        copro, libelle.removeprefix("Lot "), p.prenom or p.nom,
+        e["solde"], e["appels_charges"], e["appels_fonds"], e["encaisse"],
+        syndic_nom,
+    )
+    sujet = f"Rappel de règlement — {libelle.lower()} — {copro.nom}"
+    return envoi_serie.Courriel(
+        destinataire=envoi_serie.Destinataire(p.id, f"{p.prenom} {p.nom}".strip(), p.email),
+        sujet=sujet, corps=corps,
+        donnees={"lot_id": e["lot"].id, "libelle": libelle, "solde": e["solde"],
+                 "erreur": f"Lot {e['lot'].numero}: {p.prenom} {p.nom}"},
+    )
+
+
+def _enregistrer_relance(session: Session, courriel, envoi, acteur, request, copro_id: int) -> None:
+    """Ligne d'historique et entrée d'audit d'une relance (session courte)."""
+    session.add(Relance(
+        lot_id=courriel.donnees["lot_id"], personne_id=courriel.destinataire.personne_id,
+        date_envoi=datetime.now(), statut=envoi.statut,
+        montant_du=courriel.donnees["solde"], message=envoi.message,
+    ))
+    audit.enregistrer(
+        session, "relance_envoyee", user=acteur, copro_id=copro_id, request=request,
+        detail=(f"{courriel.donnees['libelle']} → {courriel.destinataire.email} "
+                f"({'automatique' if acteur is None else 'manuelle'}, {envoi.statut})"),
+    )
+
+
 def envoyer_relance_lot(db: Session, copro: Copropriete, e: dict, syndic_nom: str,
                         acteur: User | None = None, request: Request | None = None) -> str:
     """Envoie la relance d'un lot et journalise (retour : envoye | sans_email | erreur).
@@ -71,58 +105,57 @@ def envoyer_relance_lot(db: Session, copro: Copropriete, e: dict, syndic_nom: st
     `acteur` = syndic à l'origine de l'envoi manuel ; None pour l'envoi automatique
     (cron) — le journal d'audit distingue les deux.
     """
-    p = e["personne"]
-    if not p or not p.email:
+    courriel = _preparer_relance(copro, e, syndic_nom)
+    if courriel is None:
         return "sans_email"
-    corps = relance_texte(
-        copro, e.get("libelle", f"Lot {e['lot'].numero}").removeprefix("Lot "), p.prenom or p.nom,
-        e["solde"], e["appels_charges"], e["appels_fonds"], e["encaisse"],
-        syndic_nom,
-    )
-    sujet = f"Rappel de règlement — {e.get('libelle', 'Lot ' + e['lot'].numero).lower()} — {copro.nom}"
-    try:
-        envoyer_email(copro, p.email, sujet, corps)
-        statut = "envoye"
-        message = ""
-    except EmailError as ex:
-        statut = "erreur"
-        message = str(ex)
-    db.add(Relance(
-        lot_id=e["lot"].id, personne_id=p.id if p else None,
-        date_envoi=datetime.now(), statut=statut,
-        montant_du=e["solde"], message=message,
-    ))
-    audit.enregistrer(
-        db, "relance_envoyee", user=acteur, copro_id=copro.id, request=request,
-        detail=(f"{e.get('libelle', 'Lot ' + e['lot'].numero)} → {p.email} "
-                f"({'automatique' if acteur is None else 'manuelle'}, {statut})"),
-    )
-    return statut
+    identite = envoi_serie.acteur_de(acteur)
+
+    def charger(session):
+        return envoi_serie.Preparation(expedition=envoi_serie.expedition_de(copro), courriels=[courriel],
+                                       contexte={"copro_id": copro.id})
+
+    def enregistrer(session, preparation, envois):
+        _enregistrer_relance(session, courriel, envois[0], identite, request, copro.id)
+        return envois[0].statut
+
+    return envoi_serie.envoyer_en_serie(db, charger, enregistrer, envoyer_email)
 
 
 @router.post("/envoyer", response_model=InvitationsResult)
 def envoyer_relances(data: RelanceEnvoiIn, request: Request, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     """Envoie une relance par email aux propriétaires des lots sélectionnés (ceux en retard)."""
     copro = get_or_create_copro(db, user)
-    lots_par_id = {e["lot"].id: e for e in _etat_lots(db, copro)}
+    syndic_nom = user.nom or "Le syndic"
+    acteur = envoi_serie.acteur_de(user)
 
-    envoyes = 0
-    sans_email = 0
-    erreurs = []
-    for lot_id in data.lot_ids:
-        e = lots_par_id.get(lot_id)
-        if not e or e["solde"] <= D("0.005"):
-            continue  # lot inconnu ou sans impayé
-        statut = envoyer_relance_lot(db, copro, e, user.nom or "Le syndic",
-                                     acteur=user, request=request)
-        if statut == "envoye":
-            envoyes += 1
-        elif statut == "sans_email":
-            sans_email += 1
-        else:
-            erreurs.append(f"Lot {e['lot'].numero}: {e['personne'].prenom} {e['personne'].nom}")
-    db.commit()
-    return InvitationsResult(envoyes=envoyes, sans_email=sans_email, erreurs=erreurs)
+    def charger(session):
+        lots_par_id = {e["lot"].id: e for e in _etat_lots(session, copro)}
+        courriels, sans_email = [], 0
+        for lot_id in data.lot_ids:
+            e = lots_par_id.get(lot_id)
+            if not e or e["solde"] <= D("0.005"):
+                continue  # lot inconnu ou sans impayé
+            courriel = _preparer_relance(copro, e, syndic_nom)
+            if courriel is None:
+                sans_email += 1
+                continue
+            courriels.append(courriel)
+        return envoi_serie.Preparation(expedition=envoi_serie.expedition_de(copro), courriels=courriels,
+                                       contexte={"sans_email": sans_email, "copro_id": copro.id})
+
+    def enregistrer(session, preparation, envois):
+        envoyes, erreurs = 0, []
+        for envoi in envois:
+            _enregistrer_relance(session, envoi.courriel, envoi, acteur, request,
+                                 preparation.contexte["copro_id"])
+            if envoi.statut == "envoye":
+                envoyes += 1
+            else:
+                erreurs.append(envoi.courriel.donnees["erreur"])
+        return InvitationsResult(envoyes=envoyes, sans_email=preparation.contexte["sans_email"],
+                                 erreurs=erreurs)
+
+    return envoi_serie.envoyer_en_serie(db, charger, enregistrer, envoyer_email)
 
 
 @router.get("/prochaine")

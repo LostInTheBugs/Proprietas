@@ -24,7 +24,7 @@ from app.models.ag import AG, AgSondage, AgSondageDisponibilite, AgSondagePropos
 from app.models.lot import Lot
 from app.schemas import (IntervalleOut, InvitationsResult, SondageDebutOut, SondageEmailsOut, SondageOut,
                          SondagePropositionOut)
-from app.services import emailer, presences
+from app.services import emailer, envoi_serie, presences
 
 DUREE_PLAGE = "La plage doit être au moins aussi longue que la durée estimée de l'AG."
 
@@ -352,22 +352,45 @@ def apercu_emails(db: Session, ag: AG) -> SondageEmailsOut:
 
 
 def _envoyer_a(db: Session, ag: AG, copro, personnes, sujet: str, corps: str, action: str,
-               user=None, request=None) -> tuple[int, list[str]]:
-    """Envoie le même e-mail à chaque personne (adresse vérifiée par l'appelant) et trace chaque envoi."""
-    envoyes, erreurs = 0, []
-    for p in personnes:
-        adresse = (p.email or "").strip()
-        try:
-            emailer.envoyer_email(copro, adresse, sujet, corps)
-        except emailer.EmailError as e:
-            erreurs.append(f"{presences.nom(p)}: {e}")
-            audit.enregistrer(db, f"{action}_echec", user=user, copro_id=ag.copropriete_id, request=request,
-                              detail=f"AG du {libelle_date(ag)} : {presences.nom(p)} <{adresse}> — {e}")
-        else:
-            envoyes += 1
-            audit.enregistrer(db, action, user=user, copro_id=ag.copropriete_id, request=request,
-                              detail=f"AG du {libelle_date(ag)} : {presences.nom(p)} <{adresse}>")
-    return envoyes, erreurs
+               user=None, request=None, champ_date: str = "", maintenant: datetime | None = None) -> tuple[int, list[str]]:
+    """Envoie le même e-mail à chaque personne (adresse vérifiée par l'appelant) et trace chaque envoi.
+
+    Lecture courte (destinataires, texte), envois hors session, puis journal d'audit et date
+    d'envoi dans une session courte (issue #125).
+    """
+    acteur = envoi_serie.acteur_de(user)
+    copro_id, sondage_id = copro.id, _sondage(ag).id
+    quand = maintenant or datetime.now()
+
+    def charger(session):
+        courriels = []
+        for p in personnes:
+            adresse = (p.email or "").strip()
+            courriels.append(envoi_serie.Courriel(
+                destinataire=envoi_serie.Destinataire(p.id, presences.nom(p), adresse),
+                sujet=sujet, corps=corps,
+                donnees={"detail": f"AG du {libelle_date(ag)} : {presences.nom(p)} <{adresse}>"},
+            ))
+        return envoi_serie.Preparation(expedition=envoi_serie.expedition_de(copro), courriels=courriels)
+
+    def enregistrer(session, preparation, envois):
+        envoyes, erreurs = 0, []
+        for e in envois:
+            if e.statut == "envoye":
+                envoyes += 1
+                audit.enregistrer(session, action, user=acteur, copro_id=copro_id, request=request,
+                                  detail=e.courriel.donnees["detail"])
+            else:
+                erreurs.append(f"{e.courriel.destinataire.nom}: {e.message}")
+                audit.enregistrer(session, f"{action}_echec", user=acteur, copro_id=copro_id, request=request,
+                                  detail=f"{e.courriel.donnees['detail']} — {e.message}")
+        if champ_date and envoyes:
+            sondage = session.get(AgSondage, sondage_id)
+            if sondage is not None:
+                setattr(sondage, champ_date, quand)
+        return envoyes, erreurs
+
+    return envoi_serie.envoyer_en_serie(db, charger, enregistrer, emailer.envoyer_email)
 
 
 def envoyer_invitation(db: Session, ag: AG, copro, syndic_nom: str, user=None, request=None) -> InvitationsResult:
@@ -378,10 +401,8 @@ def envoyer_invitation(db: Session, ag: AG, copro, syndic_nom: str, user=None, r
     avec, sans = destinataires(db, ag, relance=False)
     envoyes, erreurs = _envoyer_a(db, ag, copro, avec, emailer.sondage_invitation_sujet(copro, ag),
                                   emailer.sondage_invitation_texte(copro, ag, syndic_nom),
-                                  "sondage_invitation_envoyee", user=user, request=request)
-    if envoyes:
-        sondage.invitation_envoyee_le = maintenant
-    db.commit()
+                                  "sondage_invitation_envoyee", user=user, request=request,
+                                  champ_date="invitation_envoyee_le", maintenant=maintenant)
     return InvitationsResult(envoyes=envoyes, sans_email=len(sans), erreurs=erreurs)
 
 
@@ -393,10 +414,8 @@ def envoyer_relance(db: Session, ag: AG, copro, syndic_nom: str, user=None, requ
     avec, sans = destinataires(db, ag, relance=True)
     envoyes, erreurs = _envoyer_a(db, ag, copro, avec, emailer.sondage_invitation_sujet(copro, ag, relance=True),
                                   emailer.sondage_invitation_texte(copro, ag, syndic_nom, relance=True),
-                                  "sondage_relance_envoyee", user=user, request=request)
-    if envoyes:
-        sondage.relance_envoyee_le = maintenant
-    db.commit()
+                                  "sondage_relance_envoyee", user=user, request=request,
+                                  champ_date="relance_envoyee_le", maintenant=maintenant)
     return InvitationsResult(envoyes=envoyes, sans_email=len(sans), erreurs=erreurs)
 
 
