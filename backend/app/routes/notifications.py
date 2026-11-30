@@ -13,7 +13,7 @@ from app.models.notification import NotificationPV
 from app.models.user import User
 from app.routes.copro import get_or_create_copro
 from app.schemas import NotificationPVIn, NotificationsPVOut
-from app.services import notifications_pv as svc
+from app.services import notifications_pv as svc, sondage_ag
 from app.services import voie_postale
 
 router = APIRouter(prefix="/api", tags=["notifications"])
@@ -22,6 +22,7 @@ router = APIRouter(prefix="/api", tags=["notifications"])
 @router.get("/ag/{ag_id}/notifications-pv", response_model=NotificationsPVOut)
 def lister(ag_id: int, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     ag = get_owned(db, AG, ag_id, get_or_create_copro(db, user), label="AG")
+    sondage_ag.exiger_date(ag)
     return svc.etat(db, ag)
 
 
@@ -30,9 +31,10 @@ def preparer(ag_id: int, request: Request, db: Session = Depends(get_db), user: 
     """Établit (ou met à jour) la liste des copropriétaires à qui notifier le PV."""
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.exiger_date(ag)
     svc.preparer(db, ag)
     audit.enregistrer(db, "notification_pv_preparee", user=user, copro_id=copro.id,
-                      detail=f"AG du {ag.date:%d/%m/%Y}", request=request)
+                      detail=f"AG du {sondage_ag.libelle_date(ag)}", request=request)
     db.commit()
     return svc.etat(db, ag)
 

@@ -4,7 +4,7 @@ Deux copropriétés A et B, chacune avec un syndic. Tout objet créé dans A
 doit être inaccessible (404) au syndic de B sur GET / PUT / DELETE par id,
 et rester accessible au syndic de A (pas de régression).
 """
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from app.models.document import Document
 from tests.conftest import auth
@@ -126,25 +126,35 @@ def test_ag_resolution_creneau_chain_isole(client, token_a, token_b):
     r = client.post(f"/api/ag/{ag['id']}/resolutions", json={"numero": 1, "libelle": "Approbation", "majorite": "art24"}, headers=auth(token_a))
     assert r.status_code == 200, r.text
     res = r.json()
-    # Créneau dans A
-    debut = datetime(2026, 3, 10, 18, 30).isoformat()
-    r = client.post(f"/api/ag/{ag['id']}/creneaux", json={"debut": debut, "fin": None}, headers=auth(token_a))
+    # Sondage de dates dans A (AG distincte, date non fixée)
+    r = client.post("/api/ag", json={"mode_date": "sondage", "sondage": {
+        "date_limite": (datetime.now() + timedelta(days=10)).isoformat(timespec="minutes"),
+        "propositions": [{"date": "2026-03-10", "heure_debut": "18:00", "heure_fin": "19:00"}]}},
+        headers=auth(token_a))
     assert r.status_code == 200, r.text
-    creneau = r.json()
+    ag_sondage = r.json()
+    s = client.get(f"/api/ag/{ag_sondage['id']}/sondage", headers=auth(token_a)).json()
+    proposition_id = s["propositions"][0]["id"]
+    creneau_id = s["propositions"][0]["creneaux"][0]["id"]
 
     # B : tout est 404 sur la chaîne AG → résolution → créneau
     assert client.put(f"/api/ag/{ag['id']}", json={"date": "2026-01-01"}, headers=auth(token_b)).status_code == 404
     assert client.delete(f"/api/ag/{ag['id']}", headers=auth(token_b)).status_code == 404
     assert client.put(f"/api/resolutions/{res['id']}", json={"numero": 9, "libelle": "Piraté"}, headers=auth(token_b)).status_code == 404
     assert client.delete(f"/api/resolutions/{res['id']}", headers=auth(token_b)).status_code == 404
-    assert client.delete(f"/api/creneaux/{creneau['id']}", headers=auth(token_b)).status_code == 404
+    assert client.get(f"/api/ag/{ag_sondage['id']}/sondage", headers=auth(token_b)).status_code == 404
+    assert client.put(f"/api/ag/{ag_sondage['id']}/sondage/mes-disponibilites",
+                      json={"creneau_ids": [creneau_id]}, headers=auth(token_b)).status_code == 404
+    assert client.post(f"/api/ag/{ag_sondage['id']}/sondage/valider",
+                       json={"creneau_id": creneau_id}, headers=auth(token_b)).status_code == 404
+    assert client.put(f"/api/sondage-propositions/{proposition_id}",
+                      json={"date": "2026-03-10", "heure_debut": "17:00", "heure_fin": "19:00"},
+                      headers=auth(token_b)).status_code == 404
+    assert client.delete(f"/api/sondage-propositions/{proposition_id}", headers=auth(token_b)).status_code == 404
     # POST chaînés sur les objets de A
     assert client.post(f"/api/ag/{ag['id']}/resolutions", json={"numero": 2, "libelle": "X"}, headers=auth(token_b)).status_code == 404
-    assert client.post(f"/api/ag/{ag['id']}/creneaux", json={"debut": debut, "fin": None}, headers=auth(token_b)).status_code == 404
     assert client.post(f"/api/resolutions/{res['id']}/votes", json={"lot_id": 1, "voix": "pour"}, headers=auth(token_b)).status_code == 404
     assert client.post(f"/api/resolutions/{res['id']}/calculer", headers=auth(token_b)).status_code == 404
-    assert client.post(f"/api/ag/{ag['id']}/choisir-creneau/{creneau['id']}", headers=auth(token_b)).status_code == 404
-    assert client.get(f"/api/ag/{ag['id']}/creneaux", headers=auth(token_b)).status_code == 404
     assert client.get(f"/api/ag/{ag['id']}/pv", headers=auth(token_b)).status_code == 404
 
     # A : accès normal

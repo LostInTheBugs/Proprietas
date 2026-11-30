@@ -6,7 +6,7 @@
 
 > Anciennement **CoproApp**, renommée **Proprietas** en septembre 2026 (nouvelle identité
 > visuelle ; le dépôt GitHub devient `LostInTheBugs/Proprietas`, les anciennes URLs redirigent).
-> Version courante : **2026.11.068**.
+> Version courante : **2026.11.069**.
 
 ![Tableau de bord de la démo (copropriété fictive)](docs/screenshot.png)
 
@@ -96,6 +96,11 @@ se créer normalement depuis la page de connexion.
 - **Modifier ou supprimer une AG** (et chaque résolution) : correction de la date, du type, du lieu… ; suppression d'une
   AG saisie par erreur ou d'essai avec tout ce qui en dépend (résolutions, votes, réponses et pouvoirs, votes par
   correspondance, sondage) ; une approbation des comptes votée à cette AG suit sa nouvelle date, ou est retirée
+- **Sondage de dates de l'AG** : le syndic propose des plages horaires (début libre, durée en heures entières) et une
+  date limite ; chaque copropriétaire coche ses créneaux d'une heure, une fois pour tous ses lots (tantièmes généraux
+  additionnés) ; totaux personnes/tantièmes et meilleur créneau (personnes, puis tantièmes, puis le plus tôt) ; le
+  syndic retient un créneau — l'AG reste en projet, il convoque ensuite ; convocation, information et PV sont bloqués
+  tant que la date n'est pas fixée
 - **Résolutions types de l'AG annuelle** : à la création (ou bouton « Résolutions types »), bureau de séance,
   approbation des comptes de l'exercice écoulé (reliée à l'exercice), quitus, budget de l'exercice suivant
   (montant repris), cotisation au fonds de travaux (art. 25) pré-cochés ; ajustement du budget en cours,
@@ -744,7 +749,7 @@ et peut faire tomber un petit VPS. À chaque release, GitHub publie l'image tout
 
 ```bash
 echo 'PROPRIETAS_UPDATE_STRATEGY=pull' >> .env      # l'applicateur télécharge au lieu de construire
-echo 'PROPRIETAS_VERSION=2026.11.068' >> .env       # version de l'image (mise à jour par l'applicateur)
+echo 'PROPRIETAS_VERSION=2026.11.069' >> .env       # version de l'image (mise à jour par l'applicateur)
 docker compose pull backend && docker compose up -d --no-build
 ```
 

@@ -9,7 +9,7 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, require_syndic
 from app.models.user import User
 from app.models.lot import Lot
-from app.models.ag import AG, AgReponse, Resolution, Vote, AgCreneau, AgCreneauVote
+from app.models.ag import (AG, AgReponse, Resolution, Vote, AgSondageProposition)
 from app.models.invitation import Invitation
 from app.models.copropriete import Copropriete
 from app.models.exercice import Exercice
@@ -18,7 +18,7 @@ from app.routes.copro import get_or_create_copro
 from app.services.country_rules import calculer_statut_resolution, refus_consultation_ecrite, MAJORITES
 from app.services.regime import regime_copro
 from app.core import audit
-from app.services import presences
+from app.services import presences, sondage_ag
 from app.routes.documents import _content_disposition
 from app.services.emailer import (envoyer_email, convocation_sujet, convocation_texte, pv_email_texte,
                                   EmailError, adresse_publique)
@@ -26,8 +26,8 @@ from app.services.pv_pdf import generer_pv_pdf
 from app.schemas import (
     ModeleResolutionOut, ResolutionsTypesIn,
     MaReponseOut, PersonneCourteOut, PresenceIn, PresencesOut, ReponseAgIn,
-    AGIn, AGOut, ResolutionIn, ResolutionOut, VoteIn, VoteOut, ResolutionResult,
-    CreneauIn, CreneauOut, CreneauVoteIn, CreneauVoteOut,
+    AGIn, AGUpdateIn, AGOut, ResolutionIn, ResolutionOut, VoteIn, VoteOut, ResolutionResult,
+    PropositionIn, SondageOut, SondageResumeOut, DisposIn, ValidationCreneauIn,
     InvitationOut, InvitationsResult,
 )
 
@@ -58,29 +58,17 @@ def _etat_vote_en_ligne(r: Resolution) -> str:
 
 
 def _ag_out(db: Session, ag: AG) -> AGOut:
+    s = ag.sondage
     return AGOut(
         id=ag.id, date=ag.date, heure=ag.heure, type_ag=ag.type_ag, statut=ag.statut,
+        mode_date=ag.mode_date or "fixe",
         lieu=ag.lieu, notes=ag.notes,
         rappel_jours=ag.rappel_jours or 0, convocation_envoyee=bool(ag.convocation_envoyee),
         lien_visio=ag.lien_visio or "",
+        sondage=SondageResumeOut(id=s.id, date_limite=s.date_limite, statut=s.statut,
+                                 creneau_retenu_id=s.creneau_retenu_id) if s is not None else None,
         resolutions=[_resolution_out(db, r) for r in sorted(ag.resolutions, key=lambda x: x.numero)],
     )
-
-
-def _creneau_out(db: Session, c: AgCreneau) -> CreneauOut:
-    votes = []
-    copro_id = c.ag.copropriete_id if c.ag else None
-    for v in c.votes:
-        lot = (db.query(Lot)
-               .filter(Lot.id == v.lot_id,
-                       Lot.copropriete_id == copro_id if copro_id else Lot.id == v.lot_id)
-               .first())
-        votes.append(CreneauVoteOut(
-            id=v.id, lot_id=v.lot_id,
-            lot_numero=lot.numero if lot else f"#{v.lot_id}",
-            dispo=v.dispo,
-        ))
-    return CreneauOut(id=c.id, debut=c.debut, fin=c.fin, votes=votes)
 
 
 CONSULTATION = "consultation_ecrite"
@@ -175,6 +163,7 @@ def ajouter_resolutions_types(ag_id: int, data: ResolutionsTypesIn, db: Session 
     from app.services import modele_ag
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.exiger_date(ag)                 # le modèle annuel a besoin du jour de l'AG
     crees = modele_ag.ajouter(db, copro, ag, data.codes)
     db.commit()
     return [_resolution_out(db, r) for r in crees]
@@ -192,8 +181,15 @@ def create_ag(data: AGIn, db: Session = Depends(get_db), user: User = Depends(re
     copro = get_or_create_copro(db, user)
     if data.type_ag == CONSULTATION:
         _exiger_petite_copro(db, copro)
-    ag = AG(copropriete_id=copro.id, **data.model_dump())
+    champs = data.model_dump(exclude={"mode_date", "sondage"})
+    if data.mode_date == "sondage":
+        champs["date"] = None
+        champs["statut"] = "projet"      # date non fixée : l'AG reste en préparation
+    ag = AG(copropriete_id=copro.id, mode_date=data.mode_date, **champs)
     db.add(ag)
+    db.flush()
+    if data.mode_date == "sondage":
+        sondage_ag.creer(db, ag, data.sondage.date_limite, data.sondage.propositions)
     db.commit()
     db.refresh(ag)
     return _ag_out(db, ag)
@@ -202,6 +198,8 @@ def create_ag(data: AGIn, db: Session = Depends(get_db), user: User = Depends(re
 def _approbations_de(db: Session, ag: AG) -> list[Exercice]:
     """Exercices dont les comptes ont été approuvés par une résolution adoptée de cette AG (à sa date)."""
     out = []
+    if ag.date is None:                 # pas de date : aucune approbation ne peut lui être rattachée
+        return out
     for r in ag.resolutions:
         if r.nature == "approbation_comptes" and r.statut == "adoptee" and r.exercice_id:
             ex = db.get(Exercice, r.exercice_id)
@@ -211,14 +209,20 @@ def _approbations_de(db: Session, ag: AG) -> list[Exercice]:
 
 
 @router.put("/ag/{ag_id}", response_model=AGOut)
-def update_ag(ag_id: int, data: AGIn, request: Request, db: Session = Depends(get_db),
+def update_ag(ag_id: int, data: AGUpdateIn, request: Request, db: Session = Depends(get_db),
               user: User = Depends(require_syndic)):
     """Correction d'une AG (date, heure, type, statut, lieu, notes, e-mail automatique). Une approbation des comptes
-    votée à cette AG suit sa nouvelle date."""
+    votée à cette AG suit sa nouvelle date. Tant que le sondage de dates est ouvert, la date se fixe en validant un
+    créneau (pas à la main) et l'AG ne peut pas être convoquée sans date."""
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
     approuves = _approbations_de(db, ag)
-    avant = f"{ag.type_ag} du {ag.date:%d/%m/%Y}"
+    avant = f"{ag.type_ag} du {sondage_ag.libelle_date(ag)}"
+    sondage_ouvert = ag.mode_date == "sondage" and ag.sondage is not None and ag.sondage.statut == "ouvert"
+    if sondage_ouvert and data.date is not None and data.date != ag.date:
+        raise HTTPException(422, "Le sondage de dates est ouvert : la date se fixe en validant un créneau, pas à la main.")
+    if data.statut == "convoquee" and (data.date or ag.date) is None:
+        sondage_ag.exiger_date(ag)
     if data.type_ag == CONSULTATION and ag.type_ag != CONSULTATION:
         # Transformation en consultation écrite : régime et résolutions déjà saisies contrôlés.
         # Une consultation existante reste modifiable (on ne bloque pas l'existant).
@@ -227,7 +231,12 @@ def update_ag(ag_id: int, data: AGIn, request: Request, db: Session = Depends(ge
             motif = refus_consultation_ecrite(r.majorite, r.nature or "autre")
             if motif:
                 raise HTTPException(422, f"Résolution n° {r.numero} : {motif}")
-    for field, value in data.model_dump().items():
+    valeurs = data.model_dump()
+    if sondage_ouvert:
+        valeurs["date"] = ag.date           # date figée tant que le sondage est ouvert
+    if valeurs["date"] is None:
+        valeurs["date"] = ag.date           # un PUT sans date n'efface pas la date existante
+    for field, value in valeurs.items():
         setattr(ag, field, value)
     for ex in approuves:
         ex.comptes_approuves_le = ag.date
@@ -235,7 +244,7 @@ def update_ag(ag_id: int, data: AGIn, request: Request, db: Session = Depends(ge
     for r in ag.resolutions:
         mandats.synchroniser(db, r)                # un mandat voté commence le jour de l'AG
     audit.enregistrer(db, "ag_modifiee", user=user, copro_id=copro.id, request=request,
-                      detail=f"{avant} → {ag.type_ag} du {ag.date:%d/%m/%Y}")
+                      detail=f"{avant} → {ag.type_ag} du {sondage_ag.libelle_date(ag)}")
     db.commit()
     db.refresh(ag)
     return _ag_out(db, ag)
@@ -265,7 +274,7 @@ def delete_ag(ag_id: int, request: Request, db: Session = Depends(get_db), user:
             db.delete(r)
     db.flush()
     db.expire(ag)
-    detail = (f"{ag.type_ag} du {ag.date:%d/%m/%Y} ({len(ag.resolutions)} résolution(s))"
+    detail = (f"{ag.type_ag} du {sondage_ag.libelle_date(ag)} ({len(ag.resolutions)} résolution(s))"
               + (f" ; approbation des comptes {', '.join(map(str, retirees))} retirée" if retirees else ""))
     db.delete(ag)
     audit.enregistrer(db, "ag_supprimee", user=user, copro_id=copro.id, request=request, detail=detail)
@@ -443,82 +452,85 @@ def lien_jitsi(ag_id: int, request: Request, db: Session = Depends(get_db), user
     serveur = (copro.jitsi_url or get_settings().jitsi_url).rstrip("/")
     ag.lien_visio = f"{serveur}/Proprietas-{secrets.token_hex(12)}"
     audit.enregistrer(db, "ag_lien_visio", user=user, copro_id=copro.id, request=request,
-                      detail=f"AG du {ag.date:%d/%m/%Y} : lien Jitsi créé")
+                      detail=f"AG du {sondage_ag.libelle_date(ag)} : lien Jitsi créé")
     db.commit()
     db.refresh(ag)
     return _ag_out(db, ag)
 
 
-# ---------- Sondage de dates (type Doodle) ----------
-@router.get("/ag/{ag_id}/creneaux", response_model=list[CreneauOut])
-def list_creneaux(ag_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+# ---------- Sondage de dates (tâche 112) ----------
+def _proposition_de(db: Session, proposition_id: int, copro: Copropriete) -> AgSondageProposition:
+    p = db.get(AgSondageProposition, proposition_id)
+    if p is None or p.sondage is None or p.sondage.ag is None or p.sondage.ag.copropriete_id != copro.id:
+        raise HTTPException(404, "Proposition introuvable")
+    return p
+
+
+@router.get("/ag/{ag_id}/sondage", response_model=SondageOut)
+def lire_sondage(ag_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Sondage de dates : propositions, créneaux d'une heure, totaux personnes/tantièmes, meilleur créneau."""
+    ag = get_owned(db, AG, ag_id, get_or_create_copro(db, user), label="AG")
+    return sondage_ag.etat(db, ag, user)
+
+
+@router.put("/ag/{ag_id}/sondage/mes-disponibilites", response_model=SondageOut)
+def repondre_sondage(ag_id: int, data: DisposIn, db: Session = Depends(get_db),
+                     user: User = Depends(get_current_user)):
+    """Remplace les disponibilités du copropriétaire connecté (liste vide = tout décocher)."""
+    ag = get_owned(db, AG, ag_id, get_or_create_copro(db, user), label="AG")
+    sondage_ag.repondre(db, ag, user, data.creneau_ids)
+    db.commit()
+    db.refresh(ag)
+    return sondage_ag.etat(db, ag, user)
+
+
+@router.post("/ag/{ag_id}/sondage/valider", response_model=AGOut)
+def valider_sondage(ag_id: int, data: ValidationCreneauIn, request: Request, db: Session = Depends(get_db),
+                    user: User = Depends(require_syndic)):
+    """Fixe la date de l'AG sur le créneau retenu et clôt le sondage ; l'AG reste en « projet »."""
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
-    creneaux = db.query(AgCreneau).filter(AgCreneau.ag_id == ag.id).order_by(AgCreneau.debut).all()
-    return [_creneau_out(db, c) for c in creneaux]
-
-
-@router.post("/ag/{ag_id}/creneaux", response_model=CreneauOut)
-def add_creneau(ag_id: int, data: CreneauIn, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
-    copro = get_or_create_copro(db, user)
-    ag = get_owned(db, AG, ag_id, copro, label="AG")
-    if data.fin and data.fin <= data.debut:
-        raise HTTPException(400, "La fin doit être après le début")
-    c = AgCreneau(ag_id=ag.id, debut=data.debut, fin=data.fin)
-    db.add(c)
-    db.commit()
-    db.refresh(c)
-    return _creneau_out(db, c)
-
-
-@router.delete("/creneaux/{creneau_id}")
-def delete_creneau(creneau_id: int, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
-    copro = get_or_create_copro(db, user)
-    c = get_owned_via(db, AgCreneau, AG, creneau_id, copro, "ag_id", label="Créneau")
-    db.delete(c)
-    db.commit()
-    return {"ok": True}
-
-
-@router.post("/creneaux/{creneau_id}/votes", response_model=CreneauVoteOut)
-def set_creneau_vote(creneau_id: int, data: CreneauVoteIn, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
-    """Le syndic saisit la disponibilité d'un lot pour un créneau."""
-    copro = get_or_create_copro(db, user)
-    c = get_owned_via(db, AgCreneau, AG, creneau_id, copro, "ag_id", label="Créneau")
-    lot = get_owned(db, Lot, data.lot_id, copro, label="Lot")
-    vote = db.query(AgCreneauVote).filter(
-        AgCreneauVote.creneau_id == creneau_id,
-        AgCreneauVote.lot_id == data.lot_id,
-    ).first()
-    if vote:
-        vote.dispo = data.dispo
-    else:
-        vote = AgCreneauVote(creneau_id=creneau_id, lot_id=data.lot_id, dispo=data.dispo)
-        db.add(vote)
-    db.commit()
-    db.refresh(vote)
-    lot_row = db.query(Lot).filter(Lot.id == vote.lot_id).first()
-    return CreneauVoteOut(
-        id=vote.id, lot_id=vote.lot_id,
-        lot_numero=lot_row.numero if lot_row else "",
-        dispo=vote.dispo,
-    )
-
-
-@router.post("/ag/{ag_id}/choisir-creneau/{creneau_id}", response_model=AGOut)
-def choisir_creneau(ag_id: int, creneau_id: int, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
-    """Fixe la date/heure de l'AG sur le créneau retenu et passe l'AG en 'convoquée'."""
-    copro = get_or_create_copro(db, user)
-    ag = get_owned(db, AG, ag_id, copro, label="AG")
-    c = db.query(AgCreneau).filter(AgCreneau.id == creneau_id, AgCreneau.ag_id == ag.id).first()
-    if not c:
-        raise HTTPException(404, "Créneau introuvable pour cette AG")
-    ag.date = c.debut.date()
-    ag.heure = c.debut.strftime("%H:%M")
-    ag.statut = "convoquee"
+    sondage_ag.valider(db, ag, data.creneau_id, user, request)
     db.commit()
     db.refresh(ag)
     return _ag_out(db, ag)
+
+
+@router.post("/ag/{ag_id}/sondage/propositions", response_model=SondageOut)
+def ajouter_proposition(ag_id: int, data: PropositionIn, db: Session = Depends(get_db),
+                        user: User = Depends(require_syndic)):
+    """Ajoute une plage horaire tant qu'aucune réponse n'existe (409 ensuite)."""
+    ag = get_owned(db, AG, ag_id, get_or_create_copro(db, user), label="AG")
+    sondage_ag.ajouter_proposition(db, ag, data)
+    db.commit()
+    db.refresh(ag)
+    return sondage_ag.etat(db, ag, user)
+
+
+@router.put("/sondage-propositions/{proposition_id}", response_model=SondageOut)
+def modifier_proposition(proposition_id: int, data: PropositionIn, db: Session = Depends(get_db),
+                         user: User = Depends(require_syndic)):
+    """Modifie une plage horaire tant qu'aucune réponse n'existe (409 ensuite)."""
+    copro = get_or_create_copro(db, user)
+    proposition = _proposition_de(db, proposition_id, copro)
+    ag = proposition.sondage.ag
+    sondage_ag.modifier_proposition(db, proposition, data)
+    db.commit()
+    db.refresh(ag)
+    return sondage_ag.etat(db, ag, user)
+
+
+@router.delete("/sondage-propositions/{proposition_id}", response_model=SondageOut)
+def supprimer_proposition(proposition_id: int, db: Session = Depends(get_db),
+                          user: User = Depends(require_syndic)):
+    """Supprime une plage horaire tant qu'aucune réponse n'existe (409 ensuite) ; il en reste au moins une."""
+    copro = get_or_create_copro(db, user)
+    proposition = _proposition_de(db, proposition_id, copro)
+    ag = proposition.sondage.ag
+    sondage_ag.supprimer_proposition(db, proposition)
+    db.commit()
+    db.refresh(ag)
+    return sondage_ag.etat(db, ag, user)
 
 
 # ---------- E-mails d'information sur l'AG (pas une convocation régulière) ----------
@@ -544,6 +556,7 @@ def list_invitations(ag_id: int, db: Session = Depends(get_db), user: User = Dep
 
 def envoyer_convocations(db: Session, ag: AG, copro: Copropriete, syndic_nom: str, marquer_envoyee: bool = True) -> InvitationsResult:
     """E-mail d'INFORMATION sur l'AG aux propriétaires ayant une adresse (pas une notification)."""
+    sondage_ag.exiger_date(ag)          # rien ne part tant que la date n'est pas fixée
     lots = db.query(Lot).filter(Lot.copropriete_id == copro.id).all()
     proprietaires = {}
     for lot in lots:
@@ -611,7 +624,7 @@ def _invitation_du_jeton(db: Session, jeton: str):
 
 
 def _quoi(ag, copro) -> str:
-    return f"l'assemblée du {ag.date.strftime('%d/%m/%Y')}" + (f" à {ag.heure}" if ag.heure else "") + f" — {copro.nom}"
+    return f"l'assemblée du {sondage_ag.libelle_date(ag)}" + (f" à {ag.heure}" if ag.heure else "") + f" — {copro.nom}"
 
 
 def _formulaire_reponse(db: Session, ag, personne, reponse, erreur: str = "") -> str:
@@ -700,7 +713,10 @@ def confirmation(jeton: str, reponse: str = Form(""), mandataire_id: str = Form(
 @router.get("/ag/confirmation/{jeton}/pouvoir", include_in_schema=False)
 def pouvoir_du_lien(jeton: str, db: Session = Depends(get_db)):
     inv, ag, copro = _invitation_du_jeton(db, jeton)
-    r = _reponse_de(db, ag, inv.personne_id) if inv is not None else None
+    if inv is None or ag is None:
+        raise HTTPException(404, "Pas de pouvoir enregistré.")
+    sondage_ag.exiger_date(ag)
+    r = _reponse_de(db, ag, inv.personne_id)
     if r is None or r.reponse != "pouvoir":
         raise HTTPException(404, "Pas de pouvoir enregistré.")
     return _pdf_pouvoir(db, ag, copro, r)
@@ -708,7 +724,7 @@ def pouvoir_du_lien(jeton: str, db: Session = Depends(get_db)):
 
 def _pdf_pouvoir(db: Session, ag, copro, r) -> Response:
     from app.services.presence_pdf import pouvoir_pdf
-    nom_fichier = f"pouvoir-ag-{ag.date}.pdf"
+    nom_fichier = f"pouvoir-ag-{ag.date.isoformat()}.pdf"
     return Response(pouvoir_pdf(db, ag, copro, r).getvalue(), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{nom_fichier}"'})
 
@@ -737,7 +753,7 @@ def saisir_presence(ag_id: int, personne_id: int, data: PresenceIn, request: Req
             raise HTTPException(422, "Pas de pouvoir pour ce copropriétaire.")
         r.pouvoir_recu_le = (r.pouvoir_recu_le or datetime.now()) if data.pouvoir_recu else None
     audit.enregistrer(db, "ag_presence", user=user, copro_id=copro.id, request=request,
-                      detail=f"AG du {ag.date:%d/%m/%Y} — {presences.nom(personne)} : {_resume_reponse(r)}"
+                      detail=f"AG du {sondage_ag.libelle_date(ag)} — {presences.nom(personne)} : {_resume_reponse(r)}"
                              + (" — pouvoir signé reçu" if r.pouvoir_recu_le else ""))
     db.commit()
     return presences.etat(db, ag)
@@ -781,6 +797,7 @@ def telecharger_pouvoir(ag_id: int, personne_id: int, db: Session = Depends(get_
     """Le pouvoir en PDF : pour le syndic, le mandant et son mandataire."""
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.exiger_date(ag)
     r = _reponse_de(db, ag, personne_id)
     if r is None or r.reponse != "pouvoir":
         raise HTTPException(404, "Pas de pouvoir enregistré pour ce copropriétaire.")
@@ -794,6 +811,7 @@ def telecharger_feuille_presence(ag_id: int, db: Session = Depends(get_db), user
     from app.services.presence_pdf import feuille_presence_pdf
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.exiger_date(ag)
     return Response(feuille_presence_pdf(db, ag, copro).getvalue(), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="feuille-presence-ag-{ag.date}.pdf"'})
 
@@ -812,7 +830,9 @@ class AmendeeIn(BaseModel):
 def lire_correspondance(ag_id: int, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     from app.services import correspondance
     copro = get_or_create_copro(db, user)
-    return correspondance.etat(db, get_owned(db, AG, ag_id, copro, label="AG"))
+    ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.exiger_date(ag)
+    return correspondance.etat(db, ag)
 
 
 @router.put("/ag/{ag_id}/correspondance/{personne_id}")
@@ -822,6 +842,7 @@ def saisir_correspondance(ag_id: int, personne_id: int, data: CorrespondanceIn, 
     from app.services import correspondance
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.exiger_date(ag)
     correspondance.enregistrer(db, ag, personne_id, data.recu_le, data.votes, user, request)
     db.commit()
     return correspondance.etat(db, ag)
@@ -833,6 +854,7 @@ def retirer_correspondance(ag_id: int, personne_id: int, request: Request, db: S
     from app.services import correspondance
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.exiger_date(ag)
     correspondance.supprimer(db, ag, personne_id, user, request)
     db.commit()
     return correspondance.etat(db, ag)
@@ -859,6 +881,7 @@ def formulaires_correspondance(ag_id: int, personne_id: int | None = None, db: S
     from app.services.presence_pdf import formulaires_correspondance_pdf
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.exiger_date(ag)
     if ag.type_ag == "consultation_ecrite":
         raise HTTPException(422, "Une consultation écrite n'a pas de vote par correspondance.")
     tous = presences.coproprietaires(db, copro.id)
@@ -886,6 +909,7 @@ def telecharger_pv(ag_id: int, db: Session = Depends(get_db), user: User = Depen
     """Génère et télécharge le procès-verbal de l'AG en PDF."""
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.exiger_date(ag)
     pdf = generer_pv_pdf(copro, ag, db)
     nom = f"PV_AG_{ag.date.strftime('%Y-%m-%d')}_{copro.nom.replace(' ', '_')}.pdf"
     return Response(
@@ -901,7 +925,7 @@ def envoyer_pv(ag_id: int, db: Session = Depends(get_db), user: User = Depends(r
     """Envoie le PV en PDF (pièce jointe) à tous les propriétaires ayant un email."""
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
-
+    sondage_ag.exiger_date(ag)
     pdf = generer_pv_pdf(copro, ag, db)
     nom_fichier = f"PV_AG_{ag.date.strftime('%Y-%m-%d')}.pdf"
 

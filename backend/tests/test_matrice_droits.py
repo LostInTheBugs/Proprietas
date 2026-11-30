@@ -49,7 +49,8 @@ ECRITURES_COPROPRIETAIRE = {
     ("POST", "/api/auth/theme"), ("POST", "/api/auth/session"), ("POST", "/api/auth/logout-all"),
     ("POST", "/api/auth/2fa/disable"), ("POST", "/api/auth/2fa/recovery-codes"),
     ("PUT", "/api/lots/{lot_id}/occupation"),                  # ses propres lots
-    ("PUT", "/api/ag/{ag_id}/ma-reponse"), ("PUT", "/api/resolutions/{res_id}/mon-vote"),
+    ("PUT", "/api/ag/{ag_id}/ma-reponse"), ("PUT", "/api/ag/{ag_id}/sondage/mes-disponibilites"),
+    ("PUT", "/api/resolutions/{res_id}/mon-vote"),
     ("POST", "/api/auth/users/{user_id}/debloquer"),           # contrôlé par _compte_gere (syndic ou admin)
 }
 # Tables modifiées par les requêtes elles-mêmes (journal, connexions) : hors de l'empreinte.
@@ -93,7 +94,7 @@ def _role(route) -> str:
 @pytest.fixture
 def objets(db, copro_a, syndic_a):
     """Un objet de chaque sorte dans la copropriété A ; paramètre de chemin → identifiant."""
-    from app.models.ag import AG, AgCreneau, AgReponse, Resolution
+    from app.models.ag import AG, AgReponse, AgSondage, AgSondageProposition, Resolution
     from app.models.appel import AppelFonds, AppelLot
     from app.models.carnet import Entretien
     from app.models.cle import CleLot, CleRepartition
@@ -117,6 +118,13 @@ def objets(db, copro_a, syndic_a):
     ag = AG(copropriete_id=c, date=date.today() + timedelta(days=30))
     db.add_all([lot, ex, ag])
     db.flush()
+    sondage = AgSondage(ag_id=ag.id, date_limite=datetime.now() + timedelta(days=10), cree_le=datetime.now())
+    db.add(sondage)
+    db.flush()
+    proposition = AgSondageProposition(sondage_id=sondage.id, date=date.today() + timedelta(days=20),
+                                       heure_debut="16:00", heure_fin="17:00", ordre=0)
+    db.add(proposition)
+    db.flush()
     res = Resolution(ag_id=ag.id, numero=1, libelle="Ravalement")
     appel = AppelFonds(exercice_id=ex.id, libelle="T1", date_emission=date.today(), date_echeance=date.today(),
                        montant_total=100)
@@ -136,7 +144,7 @@ def objets(db, copro_a, syndic_a):
         "mouvement_id": Mouvement(copropriete_id=c, exercice_id=ex.id, date=date.today(), libelle="Virement",
                                   type="encaissement", categorie="charges", montant=50, lot_id=lot.id),
         "doc_id": Document(copropriete_id=c, categorie="facture", libelle="Facture", fichier="inexistant.pdf", date_ajout=date.today()),
-        "creneau_id": AgCreneau(ag_id=ag.id, debut=datetime.now() + timedelta(days=20)),
+        "sondage_id": sondage, "proposition_id": proposition,
         "notif_id": NotificationPV(ag_id=ag.id, user_id=m.id, nom="Membre"),
         "mandat_id": Mandat(copropriete_id=c, role="conseil", debut=date.today(), fin=date.today(), membres=[]),
     }

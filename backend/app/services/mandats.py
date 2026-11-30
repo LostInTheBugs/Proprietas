@@ -79,7 +79,7 @@ def synchroniser(db: Session, r: Resolution) -> None:
     """Recrée le mandat d'une résolution « syndic » / « conseil » : présent si elle est adoptée, absent sinon."""
     db.query(Mandat).filter(Mandat.resolution_id == r.id).delete(synchronize_session=False)
     if (r.nature in ROLES and r.statut == "adoptee" and r.mandat_mois and r.mandat_personnes
-            and r.ag is not None):
+            and r.ag is not None and r.ag.date is not None):
         db.add(Mandat(copropriete_id=r.ag.copropriete_id, role=r.nature, debut=r.ag.date,
                       fin=fin_mandat(r.ag.date, r.mandat_mois), membres=_membres(db, list(r.mandat_personnes)),
                       ag_id=r.ag_id, resolution_id=r.id))

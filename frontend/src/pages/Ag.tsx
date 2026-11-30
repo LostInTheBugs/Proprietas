@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { useUser } from "../auth";
-import type { AG, Lot, Resolution, Majorite, Creneau, Invitation, InvitationsResult, Recap, Exercice } from "../types";
-import { fmtDate, fmtDateTime, toLocalInput } from "../types";
+import type { AG, Lot, Resolution, Majorite, Invitation, InvitationsResult, Recap, Exercice } from "../types";
+import { fmtDate, fmtDateOuDefinir, fmtDateTime, toLocalInput } from "../types";
 import { Button, Card, Input, Modal, Select, Badge, Empty } from "../components/ui";
 import NotificationsPVPanel from "../components/NotificationsPV";
+import SondageDates from "../components/SondageDates";
 import { CorrespondanceSyndic, MaReponseAg, PresencesSyndic } from "../components/Presences";
 import { ListeModele, ResolutionsTypesModal, useModele } from "../components/ResolutionsTypes";
 import { useCles } from "../components/Cles";
@@ -15,7 +16,7 @@ import { BoutonVoteEnLigne, VoteEnDirect } from "../components/VoteEnDirect";
 function enSeance(ag: AG) {
   const d = new Date();
   const aujourdhui = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  return ag.type_ag !== "consultation_ecrite" && ag.date <= aujourdhui;
+  return ag.type_ag !== "consultation_ecrite" && ag.date != null && ag.date <= aujourdhui;
 }
 export default function Ag() {
   const { user } = useUser();
@@ -44,7 +45,8 @@ export default function Ag() {
   const total = lots.reduce((s, l) => s + l.tantiemes, 0);
 
   async function supprimerAg(ag: AG) {
-    const quoi = `${ag.type_ag === "consultation_ecrite" ? "la consultation écrite" : "l'AG"} du ${fmtDate(ag.date)}`;
+    const quoi = `${ag.type_ag === "consultation_ecrite" ? "la consultation écrite" : "l'AG"} `
+      + (ag.date ? `du ${fmtDate(ag.date)}` : "dont la date reste à fixer");
     if (!confirm(`Supprimer ${quoi} ? Ses ${ag.resolutions.length} résolution(s), les votes, les réponses et pouvoirs, les `
       + "votes par correspondance et le sondage de dates seront supprimés. Une approbation des comptes votée à cette AG "
       + "sera retirée de l'exercice. C'est définitif.")) return;
@@ -78,8 +80,13 @@ export default function Ag() {
               <span className="flex items-center gap-2">
                 {ag.type_ag === "consultation_ecrite" ? "Consultation écrite" : ag.type_ag === "extraordinaire" ? "AG extraordinaire" : "AG annuelle"}
                 <span className="text-slate-400">·</span>
-                {fmtDate(ag.date)}
-                {ag.heure && <span className="font-normal text-slate-400">à {ag.heure}</span>}
+                {fmtDateOuDefinir(ag.date)}
+                {ag.date && ag.heure && <span className="font-normal text-slate-400">à {ag.heure}</span>}
+                {ag.sondage && (
+                  <Badge color={ag.sondage.statut === "clos" ? "green" : "amber"}>
+                    {ag.sondage.statut === "clos" ? "Sondage clos" : "Sondage en cours"}
+                  </Badge>
+                )}
                 {ag.lieu && <span className="font-normal text-slate-400">· {ag.lieu}</span>}
               </span>
             }
@@ -95,7 +102,9 @@ export default function Ag() {
                   <Badge color="green">📨 Information envoyée par e-mail</Badge>
                 )}
                 {isSyndic && ag.type_ag !== "consultation_ecrite" && (
-                  <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => setTypes({ agId: ag.id, jour: ag.date })}>
+                  <Button variant="ghost" className="px-2 py-1 text-xs" disabled={ag.date == null}
+                    title={ag.date == null ? "Validez d'abord un créneau du sondage" : undefined}
+                    onClick={() => { if (ag.date) setTypes({ agId: ag.id, jour: ag.date }); }}>
                     Résolutions types
                   </Button>
                 )}
@@ -195,38 +204,16 @@ function AgExtras({ agId, ag, lots, isSyndic, onAgChanged, onError }: {
   agId: number; ag: AG; lots: Lot[]; isSyndic: boolean;
   onAgChanged: () => void; onError: (e: string) => void;
 }) {
-  const [creneaux, setCreneaux] = useState<Creneau[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
-  const [creneauModal, setCreneauModal] = useState(false);
   const [envoiInfo, setEnvoiInfo] = useState<InvitationsResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyPv, setBusyPv] = useState(false);
   const [revPresences, setRevPresences] = useState(0);   // recharge les présences après un vote par correspondance
 
   const load = useCallback(async () => {
-    const [c, i] = await Promise.all([
-      api.get<Creneau[]>(`/ag/${agId}/creneaux`),
-      api.get<Invitation[]>(`/ag/${agId}/invitations`),
-    ]);
-    setCreneaux(c);
-    setInvitations(i);
+    setInvitations(await api.get<Invitation[]>(`/ag/${agId}/invitations`));
   }, [agId]);
   useEffect(() => { load().catch(() => {}); }, [load]);
-
-  async function voteCreneau(creneauId: number, lotId: number, dispo: boolean) {
-    try {
-      await api.post(`/creneaux/${creneauId}/votes`, { lot_id: lotId, dispo });
-      load();
-    } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
-  }
-
-  async function choisir(creneauId: number) {
-    try {
-      await api.post(`/ag/${agId}/choisir-creneau/${creneauId}`);
-      load();
-      onAgChanged();
-    } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
-  }
 
   async function envoyerInvitations() {
     setBusy(true);
@@ -255,7 +242,7 @@ function AgExtras({ agId, ag, lots, isSyndic, onAgChanged, onError }: {
     }
   }
 
-  if (creneaux.length === 0 && invitations.length === 0 && !isSyndic)
+  if (invitations.length === 0 && !isSyndic && !ag.sondage)
     return ag.type_ag !== "consultation_ecrite" ? (
       <div className="space-y-4 border-t border-slate-100 pt-4">
         <Visio ag={ag} isSyndic={false} onAgChanged={onAgChanged} onError={onError} />
@@ -268,99 +255,7 @@ function AgExtras({ agId, ag, lots, isSyndic, onAgChanged, onError }: {
       {ag.type_ag !== "consultation_ecrite" && <Visio ag={ag} isSyndic={isSyndic} onAgChanged={onAgChanged} onError={onError} />}
       <VoteEnDirect agId={agId} seance={enSeance(ag)} onError={onError} />
       {/* Sondage de dates */}
-      {creneaux.length > 0 && (
-        <div>
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-semibold text-slate-700">📅 Sondage de dates — disponibilités par lot</p>
-            {isSyndic && (
-              <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => setCreneauModal(true)}>
-                + Créneau
-              </Button>
-            )}
-          </div>
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-100 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-                  <th className="px-3 py-2 font-medium">Lot</th>
-                  {creneaux.map((c) => {
-                    const dispo = c.votes.filter((v) => v.dispo).length;
-                    return (
-                      <th key={c.id} className="px-3 py-2 text-center font-medium">
-                        <span className="block whitespace-nowrap">{fmtDateTime(c.debut)}</span>
-                        <span className={`block text-[11px] font-bold ${dispo === lots.length ? "text-emerald-600" : dispo > 0 ? "text-amber-600" : "text-slate-400"}`}>
-                          {dispo}/{lots.length} dispo
-                        </span>
-                      </th>
-                    );
-                  })}
-                  {isSyndic && <th className="px-2 py-2" />}
-                </tr>
-              </thead>
-              <tbody>
-                {lots.map((lot) => (
-                  <tr key={lot.id} className="border-b border-slate-50 last:border-0">
-                    <td className="px-3 py-2 font-medium text-slate-700">Lot {lot.numero}</td>
-                    {creneaux.map((c) => {
-                      const v = c.votes.find((x) => x.lot_id === lot.id);
-                      const dispo = v?.dispo ?? false;
-                      return (
-                        <td key={c.id} className="px-3 py-2 text-center">
-                          {isSyndic ? (
-                            <button
-                              onClick={() => voteCreneau(c.id, lot.id, !dispo)}
-                              className={`inline-flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold transition-colors ${
-                                dispo ? "bg-emerald-500 text-white" : "bg-slate-100 text-slate-400 hover:bg-slate-200"
-                              }`}
-                              title={dispo ? "Disponible — cliquer pour retirer" : "Indisponible — cliquer pour marquer dispo"}
-                            >
-                              {dispo ? "✓" : "·"}
-                            </button>
-                          ) : (
-                            <span className={`inline-flex h-6 w-6 items-center justify-center rounded-md text-xs font-bold ${dispo ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-400"}`}>
-                              {dispo ? "✓" : "·"}
-                            </span>
-                          )}
-                        </td>
-                      );
-                    })}
-                    {isSyndic && <td className="px-2 py-2 text-right" />}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {isSyndic && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {creneaux.map((c) => {
-                const dispo = c.votes.filter((v) => v.dispo).length;
-                return (
-                  <span key={c.id} className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-1 text-xs ring-1 ring-slate-200">
-                    {fmtDateTime(c.debut)}
-                    <button
-                      onClick={() => choisir(c.id)}
-                      className="font-semibold text-indigo-600 hover:text-indigo-700"
-                      title="Retenir ce créneau pour l'AG"
-                    >
-                      Choisir
-                    </button>
-                    <button
-                      onClick={async () => { await api.del(`/creneaux/${c.id}`); load(); }}
-                      className="text-slate-400 hover:text-red-600"
-                      title="Supprimer ce créneau"
-                    >
-                      ✕
-                    </button>
-                    <span className={dispo === lots.length ? "font-bold text-emerald-600" : "font-medium text-slate-500"}>
-                      {dispo}/{lots.length}
-                    </span>
-                  </span>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
+      <SondageDates agId={agId} ag={ag} isSyndic={isSyndic} onAgChanged={onAgChanged} onError={onError} />
 
       {/* Invitations */}
       {(isSyndic || invitations.length > 0) && (
@@ -376,17 +271,24 @@ function AgExtras({ agId, ag, lots, isSyndic, onAgChanged, onError }: {
                 📄 PV (PDF)
               </a>
               {isSyndic && (
-                <Button variant="secondary" className="px-2.5 py-1.5 text-xs" disabled={busy} onClick={envoyerInvitations}>
+                <Button variant="secondary" className="px-2.5 py-1.5 text-xs" disabled={busy || ag.date == null}
+                  title={ag.date == null ? "Validez d'abord un créneau du sondage" : undefined} onClick={envoyerInvitations}>
                   {busy ? "Envoi…" : invitations.length > 0 ? "Renvoyer l'information" : "Informer par e-mail"}
                 </Button>
               )}
               {isSyndic && (
-                <Button variant="secondary" className="px-2.5 py-1.5 text-xs" disabled={busyPv} onClick={envoyerPv}>
+                <Button variant="secondary" className="px-2.5 py-1.5 text-xs" disabled={busyPv || ag.date == null}
+                  title={ag.date == null ? "Validez d'abord un créneau du sondage" : undefined} onClick={envoyerPv}>
                   {busyPv ? "Envoi…" : "✉️ Envoyer le PV (information)"}
                 </Button>
               )}
             </div>
           </div>
+          {ag.date == null && (
+            <p className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              La date n'est pas fixée : validez d'abord un créneau du sondage — l'information et le PV supposent une date.
+            </p>
+          )}
           <p className="mb-2 text-xs text-slate-500">
             Ces e-mails sont une <b>information</b>. La convocation régulière (au moins 21 jours avant
             l'assemblée) et la notification du procès-verbal aux opposants et défaillants se font par
@@ -441,39 +343,7 @@ function AgExtras({ agId, ag, lots, isSyndic, onAgChanged, onError }: {
 
       {isSyndic && ag.resolutions.length > 0 && <NotificationsPVPanel agId={agId} onError={onError} />}
 
-      {creneauModal && (
-        <CreneauModal onClose={() => setCreneauModal(false)} onSaved={() => { setCreneauModal(false); load(); }} onError={onError} agId={agId} />
-      )}
     </div>
-  );
-}
-
-function CreneauModal({ agId, onClose, onSaved, onError }: {
-  agId: number; onClose: () => void; onSaved: () => void; onError: (e: string) => void;
-}) {
-  const [debut, setDebut] = useState(toLocalInput(new Date(Date.now() + 7 * 86400000)));
-  const [fin, setFin] = useState("");
-  async function save() {
-    try {
-      await api.post(`/ag/${agId}/creneaux`, {
-        debut: new Date(debut).toISOString(),
-        fin: fin ? new Date(fin).toISOString() : null,
-      });
-      onSaved();
-    } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
-  }
-  return (
-    <Modal open title="Proposer un créneau" onClose={onClose}>
-      <div className="space-y-3">
-        <Input label="Date et heure de début" type="datetime-local" value={debut} onChange={(e) => setDebut(e.target.value)} />
-        <Input label="Fin (optionnel)" type="datetime-local" value={fin} onChange={(e) => setFin(e.target.value)} />
-        <p className="text-xs text-slate-500">Proposez plusieurs créneaux : les copropriétaires indiqueront leurs disponibilités.</p>
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose}>Annuler</Button>
-          <Button onClick={save}>Ajouter</Button>
-        </div>
-      </div>
-    </Modal>
   );
 }
 
@@ -648,37 +518,119 @@ const HORS_CONSULTATION = ["budget", "approbation_comptes"];
 function AgModal({ initial, onClose, onSaved, onError }: {
   initial?: AG; onClose: () => void; onSaved: () => void; onError: (e: string) => void;
 }) {
-  const [date, setDate] = useState(initial?.date ?? new Date().toISOString().slice(0, 10));
+  const [mode, setMode] = useState<"fixe" | "sondage">(initial?.mode_date ?? "fixe");
+  const [date, setDate] = useState(initial?.date ?? (initial ? "" : new Date().toISOString().slice(0, 10)));
   const [heure, setHeure] = useState(initial?.heure ?? "");
+  const [dateLimite, setDateLimite] = useState(
+    initial?.sondage ? toLocalInput(new Date(initial.sondage.date_limite))
+      : toLocalInput(new Date(Date.now() + 14 * 86400000)));
+  const [propositions, setPropositions] = useState<{ date: string; debut: string; fin: string }[]>([
+    { date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10), debut: "16:00", fin: "19:00" },
+  ]);
   const [typeAg, setTypeAg] = useState(initial?.type_ag ?? "annuelle");
   const [statut, setStatut] = useState(initial?.statut ?? "projet");
   const [lieu, setLieu] = useState(initial?.lieu ?? "");
   const [rappelJours, setRappelJours] = useState(initial ? String(initial.rappel_jours) : "21");
   const [lienVisio, setLienVisio] = useState(initial?.lien_visio ?? "");
+  // Sondage encore ouvert : la date se fixe en validant un créneau, pas dans ce formulaire.
+  const sondageOuvert = initial?.mode_date === "sondage" && initial?.sondage?.statut === "ouvert";
   // AG annuelle : résolutions types (pré-cochées : celles de chaque année) — à la création seulement.
-  const [modele, choix, setChoix] = useModele(typeAg === "annuelle" && !initial ? date : "");
+  const [modele, choix, setChoix] = useModele(typeAg === "annuelle" && !initial && mode === "fixe" ? date : "");
   // Consultation écrite réservée aux petites copropriétés (art. 41-8 et 41-12) : null = inconnu.
   const [petite, setPetite] = useState<boolean | null>(null);
   useEffect(() => {
     api.get<Recap>("/recap").then((r) => setPetite(r.regime_petite_copro)).catch(() => setPetite(null));
   }, []);
+
+  function majPlage(i: number, champs: Partial<{ date: string; debut: string; fin: string }>) {
+    setPropositions((ps) => ps.map((p, j) => (j === i ? { ...p, ...champs } : p)));
+  }
+
+  /** Début libre (16h30 accepté), durée en heures entières (16h-18h30 refusé). */
+  function plageValide(p: { date: string; debut: string; fin: string }) {
+    if (!p.date || !p.debut || !p.fin) return false;
+    const [hd, md] = p.debut.split(":").map(Number);
+    const [hf, mf] = p.fin.split(":").map(Number);
+    const duree = (hf * 60 + mf) - (hd * 60 + md);
+    return duree > 0 && duree % 60 === 0;
+  }
+
   async function save() {
     try {
-      const corps = { date, heure, type_ag: typeAg, statut, lieu, notes: initial?.notes ?? "", rappel_jours: Number(rappelJours) || 0,
-        lien_visio: typeAg === "consultation_ecrite" ? "" : lienVisio.trim() };
+      const commun = {
+        type_ag: typeAg, lieu, notes: initial?.notes ?? "", rappel_jours: Number(rappelJours) || 0,
+        lien_visio: typeAg === "consultation_ecrite" ? "" : lienVisio.trim(),
+      };
+      if (mode === "sondage" && !initial) {
+        if (!dateLimite) { onError("Indiquez la date limite des réponses."); return; }
+        if (!propositions.length) { onError("Proposez au moins une plage horaire."); return; }
+        if (!propositions.every(plageValide)) {
+          onError("Chaque plage doit finir après son début et durer un nombre entier d'heures.");
+          return;
+        }
+        const ag = await api.post<{ id: number }>("/ag", {
+          ...commun, statut: "projet", mode_date: "sondage",
+          sondage: {
+            date_limite: dateLimite,
+            propositions: propositions.map((p) => ({ date: p.date, heure_debut: p.debut, heure_fin: p.fin })),
+          },
+        });
+        if (typeAg === "annuelle" && choix.size > 0) await api.post(`/ag/${ag.id}/resolutions-types`, { codes: [...choix] });
+        onSaved();
+        return;
+      }
+      const corps = { ...commun, date: date || null, heure, statut };
       if (initial) { await api.put(`/ag/${initial.id}`, corps); onSaved(); return; }
       const ag = await api.post<{ id: number }>("/ag", corps);
       if (typeAg === "annuelle" && choix.size > 0) await api.post(`/ag/${ag.id}/resolutions-types`, { codes: [...choix] });
       onSaved();
     } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
   }
+
   return (
     <Modal open title={initial ? "Modifier l'assemblée" : "Nouvelle assemblée"} onClose={onClose}>
       <div className="space-y-3">
-        <div className="grid grid-cols-2 gap-3">
-          <Input label="Date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-          <Input label="Heure (si déjà fixée)" type="time" value={heure} onChange={(e) => setHeure(e.target.value)} />
-        </div>
+        {!initial && (
+          <Select label="Date de l'assemblée" value={mode} onChange={(e) => setMode(e.target.value as "fixe" | "sondage")}>
+            <option value="fixe">Date fixe</option>
+            <option value="sondage">Sondage de dates (la date reste à fixer)</option>
+          </Select>
+        )}
+        {(mode === "fixe" || (initial && !sondageOuvert)) ? (
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <Input label="Heure (si déjà fixée)" type="time" value={heure} onChange={(e) => setHeure(e.target.value)} />
+          </div>
+        ) : (
+          <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
+            Date à définir : elle sera fixée en validant un créneau du sondage. L'AG reste en « projet » ; vous la
+            convoquerez ensuite.
+          </p>
+        )}
+        {mode === "sondage" && !initial && (
+          <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+            <p className="text-sm font-medium text-slate-600">Propositions de dates</p>
+            <Input label="Date limite des réponses (date et heure)" type="datetime-local" value={dateLimite}
+              onChange={(e) => setDateLimite(e.target.value)} />
+            {propositions.map((p, i) => (
+              <div key={i} className="grid grid-cols-[1.4fr_1fr_1fr_auto] items-end gap-2">
+                <Input label="Jour" type="date" value={p.date} onChange={(e) => majPlage(i, { date: e.target.value })} />
+                <Input label="Début" type="time" value={p.debut} onChange={(e) => majPlage(i, { debut: e.target.value })} />
+                <Input label="Fin" type="time" value={p.fin} onChange={(e) => majPlage(i, { fin: e.target.value })} />
+                <Button variant="ghost" className="px-2 py-1 text-xs text-red-600" disabled={propositions.length === 1}
+                  onClick={() => setPropositions((ps) => ps.filter((_, j) => j !== i))}>✕</Button>
+              </div>
+            ))}
+            <Button variant="secondary" className="px-2.5 py-1.5 text-xs"
+              onClick={() => setPropositions((ps) => [...ps, { date: ps[0]?.date ?? "", debut: "16:00", fin: "19:00" }])}>
+              + Proposition
+            </Button>
+            <p className="text-xs text-slate-500">
+              Une plage de 16h à 19h devient trois créneaux d'une heure (16h-17h, 17h-18h, 18h-19h). Le début peut
+              être à la demi-heure (16h30-18h30) ; la durée doit être un nombre entier d'heures.
+            </p>
+          </div>
+        )}
         <Select label="Type" value={typeAg} onChange={(e) => setTypeAg(e.target.value)}>
           <option value="annuelle">AG annuelle</option>
           <option value="extraordinaire">AG extraordinaire</option>
@@ -703,13 +655,13 @@ function AgModal({ initial, onClose, onSaved, onError }: {
             <p className="mt-1 text-xs text-slate-500">Textes à compléter (« …… ») avant la convocation ; tout reste modifiable.</p>
           </div>
         )}
-        <Select label="Statut" value={statut} onChange={(e) => setStatut(e.target.value)}>
+        <Select label="Statut" value={statut} onChange={(e) => setStatut(e.target.value)} disabled={mode === "sondage" && !initial}>
           <option value="projet">Projet</option>
           <option value="convoquee">Convoquée</option>
           <option value="terminee">Terminée</option>
         </Select>
         <p className="text-xs text-slate-500">
-          Projet : en préparation (ordre du jour, créneaux). Convoquée : date fixée, réponses et pouvoirs attendus.
+          Projet : en préparation (ordre du jour, sondage de dates). Convoquée : date fixée, réponses et pouvoirs attendus.
           Terminée : l'assemblée a eu lieu (votes, résultats, procès-verbal).
         </p>
         <Input label="Lieu" value={lieu} onChange={(e) => setLieu(e.target.value)} placeholder="Chez M. Durand" />
@@ -731,9 +683,10 @@ function AgModal({ initial, onClose, onSaved, onError }: {
           pas la convocation régulière (lettre recommandée électronique par défaut, LRAR si le copropriétaire a
           demandé la voie postale, ou remise contre récépissé).
         </p>
-        {typeAg !== "consultation_ecrite" && (
+        {mode === "sondage" && (
           <p className="text-xs text-slate-500">
-            Astuce : laissez la date à définir et proposez plusieurs créneaux dans le sondage ci-dessous — l'AG se mettra à jour automatiquement quand vous en choisirez un.
+            Les copropriétaires indiquent leurs disponibilités jusqu'à la date limite ; vous retenez ensuite un
+            créneau, puis vous convoquez l'assemblée.
           </p>
         )}
         <div className="flex justify-end gap-2">

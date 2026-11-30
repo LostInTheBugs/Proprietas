@@ -23,7 +23,7 @@ def run_rappels_ag(db: Session, maintenant: datetime | None = None) -> dict:
     maintenant = maintenant or datetime.now()
     stats = {"ag_rappel": 0, "convocations": 0, "sans_email": 0, "erreurs": []}
     ags = (db.query(AG)
-           .filter(AG.date >= maintenant.date(), AG.rappel_jours > 0,
+           .filter(AG.date.isnot(None), AG.date >= maintenant.date(), AG.rappel_jours > 0,
                    AG.convocation_envoyee == False)  # noqa: E712
            .all())
     for ag in ags:

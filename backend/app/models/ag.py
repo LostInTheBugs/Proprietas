@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy import JSON, Column, Integer, String, ForeignKey, Date, Text, DateTime, Boolean, UniqueConstraint, text
 from sqlalchemy.orm import relationship
 from app.core.database import Base
@@ -7,8 +9,11 @@ class AG(Base):
     __tablename__ = "ags"
     id = Column(Integer, primary_key=True)
     copropriete_id = Column(Integer, ForeignKey("coproprietes.id"), nullable=False)
-    date = Column(Date, nullable=False)
+    # NULL = date pas encore fixée (AG créée avec un sondage de dates).
+    date = Column(Date, nullable=True)
     heure = Column(String, default="")  # ex: "18:30"
+    # "fixe" (date saisie) ou "sondage" (date à choisir parmi les créneaux proposés).
+    mode_date = Column(String(16), nullable=False, default="fixe", server_default="fixe")
     type_ag = Column(String, default="annuelle")  # annuelle | extraordinaire | consultation_ecrite
     statut = Column(String, default="projet")  # projet | convoquee | terminee
     lieu = Column(String, default="")
@@ -21,31 +26,74 @@ class AG(Base):
 
     copropriete = relationship("Copropriete", back_populates="ags")
     resolutions = relationship("Resolution", back_populates="ag", cascade="all, delete-orphan")
-    creneaux = relationship("AgCreneau", back_populates="ag", cascade="all, delete-orphan")
+    sondage = relationship("AgSondage", back_populates="ag", uselist=False, cascade="all, delete-orphan")
     invitations = relationship("Invitation", back_populates="ag", cascade="all, delete-orphan")
 
 
-class AgCreneau(Base):
-    """Créneau de date/heure proposé pour une AG (sondage type Doodle)."""
-    __tablename__ = "ag_creneaux"
+class AgSondage(Base):
+    """Sondage de dates d'une AG : propositions par plage horaire, créneaux d'une heure, réponses par personne.
+
+    Une ligne au plus par AG. `creneau_retenu_id` n'a pas de FK SQL (cycle tables créneaux ↔ sondage) : le
+    service vérifie que le créneau appartient bien à ce sondage.
+    """
+    __tablename__ = "ag_sondages"
+    __table_args__ = (UniqueConstraint("ag_id", name="uq_ag_sondages_ag"),)
     id = Column(Integer, primary_key=True)
-    ag_id = Column(Integer, ForeignKey("ags.id"), nullable=False)
+    ag_id = Column(Integer, ForeignKey("ags.id", ondelete="CASCADE"), nullable=False)
+    date_limite = Column(DateTime, nullable=False)          # date ET heure : refus dès que l'instant est atteint
+    statut = Column(String, nullable=False, default="ouvert", server_default="ouvert")   # ouvert | clos
+    creneau_retenu_id = Column(Integer, nullable=True)
+    cree_le = Column(DateTime, nullable=False, default=datetime.now)
+    valide_le = Column(DateTime, nullable=True)
+
+    ag = relationship("AG", back_populates="sondage")
+    propositions = relationship("AgSondageProposition", back_populates="sondage",
+                                cascade="all, delete-orphan", order_by="AgSondageProposition.ordre")
+
+
+class AgSondageProposition(Base):
+    """Plage proposée par le syndic (ex. 12/01 16h-19h), découpée en créneaux d'une heure."""
+    __tablename__ = "ag_sondage_propositions"
+    __table_args__ = (UniqueConstraint("sondage_id", "date", "heure_debut", "heure_fin",
+                                       name="uq_ag_sondage_propositions_plage"),)
+    id = Column(Integer, primary_key=True)
+    sondage_id = Column(Integer, ForeignKey("ag_sondages.id", ondelete="CASCADE"), nullable=False, index=True)
+    date = Column(Date, nullable=False)
+    heure_debut = Column(String(5), nullable=False)         # "HH:MM"
+    heure_fin = Column(String(5), nullable=False)
+    ordre = Column(Integer, nullable=False, default=0)
+
+    sondage = relationship("AgSondage", back_populates="propositions")
+    creneaux = relationship("AgSondageCreneau", back_populates="proposition",
+                            cascade="all, delete-orphan", order_by="AgSondageCreneau.debut")
+
+
+class AgSondageCreneau(Base):
+    """Créneau d'une heure d'une proposition ; les réponses des personnes cochées."""
+    __tablename__ = "ag_sondage_creneaux"
+    __table_args__ = (UniqueConstraint("proposition_id", "debut", name="uq_ag_sondage_creneaux_debut"),)
+    id = Column(Integer, primary_key=True)
+    proposition_id = Column(Integer, ForeignKey("ag_sondage_propositions.id", ondelete="CASCADE"),
+                            nullable=False, index=True)
     debut = Column(DateTime, nullable=False)
-    fin = Column(DateTime, nullable=True)
+    fin = Column(DateTime, nullable=False)
 
-    ag = relationship("AG", back_populates="creneaux")
-    votes = relationship("AgCreneauVote", back_populates="creneau", cascade="all, delete-orphan")
+    proposition = relationship("AgSondageProposition", back_populates="creneaux")
+    reponses = relationship("AgSondageReponse", back_populates="creneau", cascade="all, delete-orphan")
 
 
-class AgCreneauVote(Base):
-    __tablename__ = "ag_creneau_votes"
+class AgSondageReponse(Base):
+    """Disponibilité d'une personne (compte) pour un créneau : une ligne par personne et par créneau coché."""
+    __tablename__ = "ag_sondage_reponses"
+    __table_args__ = (UniqueConstraint("creneau_id", "personne_id",
+                                       name="uq_ag_sondage_reponses_creneau_personne"),)
     id = Column(Integer, primary_key=True)
-    creneau_id = Column(Integer, ForeignKey("ag_creneaux.id"), nullable=False)
-    lot_id = Column(Integer, ForeignKey("lots.id"), nullable=False)
-    dispo = Column(Boolean, default=True)
+    creneau_id = Column(Integer, ForeignKey("ag_sondage_creneaux.id", ondelete="CASCADE"), nullable=False, index=True)
+    personne_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    repondu_le = Column(DateTime, nullable=False)
 
-    creneau = relationship("AgCreneau", back_populates="votes")
-    lot = relationship("Lot")
+    creneau = relationship("AgSondageCreneau", back_populates="reponses")
+    personne = relationship("User")
 
 
 class Resolution(Base):
