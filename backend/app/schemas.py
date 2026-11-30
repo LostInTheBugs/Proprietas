@@ -1,8 +1,10 @@
 import math
+import re
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated, Optional, List, Union
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from typing import Annotated, List, Literal, Optional, Union
+from pydantic import (AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field,
+                      field_validator, model_validator)
 
 from app.core.money import LIMITE_MONTANT, LIMITE_TAUX, decimal_saisi
 from app.services.country_rules import NATURES_RESOLUTION, TYPES_AG, TYPES_LOT
@@ -11,6 +13,10 @@ from app.services.country_rules import NATURES_RESOLUTION, TYPES_AG, TYPES_LOT
 # 422 si non fini / hors limites. Les schémas de SORTIE restent en float (nombres JSON).
 # Décret n° 67-223 du 17 mars 1967, art. 9 : convocation notifiée au moins 21 jours avant l'AG.
 DELAI_CONVOCATION_JOURS = 21
+
+# Alias de type : dans `date: Optional[date] = None`, la valeur par défaut est affectée AVANT l'évaluation
+# de l'annotation dans le corps de la classe — `date` vaudrait alors None. L'alias garde le vrai type.
+DateType = date
 
 Montant = Annotated[Decimal, BeforeValidator(lambda v: decimal_saisi(v, Decimal("0.01"), LIMITE_MONTANT))]
 Taux = Annotated[Decimal, BeforeValidator(lambda v: decimal_saisi(v, Decimal("0.0001"), LIMITE_TAUX))]
@@ -802,8 +808,91 @@ class RecapOut(BaseModel):
 
 
 # ---------- AG / résolutions ----------
-class AGIn(BaseModel):
+def _minutes(hhmm: str) -> int:
+    h, m = (int(x) for x in hhmm.split(":"))
+    return h * 60 + m
+
+
+class PropositionIn(BaseModel):
+    """Plage proposée par le syndic : un début libre (16h30 accepté), une durée en heures entières."""
     date: date
+    heure_debut: str
+    heure_fin: str
+
+    @field_validator("heure_debut", "heure_fin")
+    @classmethod
+    def _heure_ok(cls, v):
+        v = (v or "").strip()
+        if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v):
+            raise ValueError("Heure attendue au format HH:MM")
+        return v
+
+    @model_validator(mode="after")
+    def _plage_ok(self):
+        debut, fin = _minutes(self.heure_debut), _minutes(self.heure_fin)
+        if fin <= debut:
+            raise ValueError("La fin de la plage doit être après son début")
+        if (fin - debut) % 60:
+            raise ValueError("La plage doit faire un nombre entier d'heures")
+        return self
+
+
+class SondageIn(BaseModel):
+    date_limite: datetime
+    propositions: List[PropositionIn]
+
+    @field_validator("propositions")
+    @classmethod
+    def _au_moins_une(cls, v):
+        if not v:
+            raise ValueError("Proposez au moins une plage horaire")
+        return v
+
+
+class SondageResumeOut(BaseModel):
+    id: int
+    date_limite: datetime
+    statut: str = "ouvert"
+    creneau_retenu_id: Optional[int] = None
+
+
+class SondageCreneauOut(BaseModel):
+    id: int
+    debut: datetime
+    fin: datetime
+    nb_disponibles: int = 0
+    tantiemes_disponibles: int = 0
+    meilleur: bool = False
+    ma_dispo: bool = False
+
+
+class SondagePropositionOut(BaseModel):
+    id: int
+    date: date
+    heure_debut: str
+    heure_fin: str
+    creneaux: List[SondageCreneauOut] = []
+
+
+class SondageOut(BaseModel):
+    id: int
+    ag_id: int
+    date_limite: datetime
+    statut: str = "ouvert"
+    creneau_retenu_id: Optional[int] = None
+    propositions: List[SondagePropositionOut] = []
+
+
+class DisposIn(BaseModel):
+    creneau_ids: List[int] = []
+
+
+class ValidationCreneauIn(BaseModel):
+    creneau_id: int
+
+
+class _AgChamps(BaseModel):
+    """Champs communs à la création et à la modification d'une AG."""
     heure: str = ""
     type_ag: str = "annuelle"
     statut: str = "projet"
@@ -837,6 +926,31 @@ class AGIn(BaseModel):
             raise ValueError("Envoi automatique : 0 (désactivé) ou de 21 jours (délai légal de convocation, "
                              "art. 9 du décret n° 67-223) à 90 jours avant l'assemblée")
         return v
+
+
+class AGIn(_AgChamps):
+    date: Optional[DateType] = None
+    mode_date: Literal["fixe", "sondage"] = "fixe"
+    sondage: Optional[SondageIn] = None
+
+    @model_validator(mode="after")
+    def _mode_date_coherent(self):
+        if self.mode_date == "fixe":
+            if self.date is None:
+                raise ValueError("Date obligatoire pour une AG à date fixe")
+            if self.sondage is not None:
+                raise ValueError("Un sondage de dates se crée avec le mode « sondage »")
+        else:
+            if self.date is not None:
+                raise ValueError("AG en sondage : la date n'est pas encore fixée (validez un créneau ensuite)")
+            if self.sondage is None:
+                raise ValueError("Sondage de dates : indiquez la date limite et au moins une plage horaire")
+        return self
+
+
+class AGUpdateIn(_AgChamps):
+    """Modification d'une AG : ni le mode de date ni le sondage ne se réécrivent par un PUT."""
+    date: Optional[DateType] = None
 
 
 class VoteIn(BaseModel):
@@ -915,43 +1029,18 @@ class ResolutionOut(BaseModel):
 class AGOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
-    date: date
+    date: Optional[DateType] = None      # NULL : date pas encore fixée (sondage en cours)
     heure: Optional[str] = ""
     type_ag: str = "annuelle"
     statut: str = "projet"
+    mode_date: str = "fixe"              # fixe | sondage
     lieu: str = ""
     notes: str = ""
     rappel_jours: int = DELAI_CONVOCATION_JOURS
     convocation_envoyee: bool = False
     lien_visio: str = ""
+    sondage: Optional[SondageResumeOut] = None
     resolutions: List[ResolutionOut] = []
-
-
-# ---------- Sondage de dates (Doodle) ----------
-class CreneauIn(BaseModel):
-    debut: datetime
-    fin: Optional[datetime] = None
-
-
-class CreneauVoteIn(BaseModel):
-    lot_id: int
-    dispo: bool = True
-
-
-class CreneauVoteOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    lot_id: int
-    lot_numero: str = ""
-    dispo: bool = True
-
-
-class CreneauOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    debut: datetime
-    fin: Optional[datetime] = None
-    votes: List[CreneauVoteOut] = []
 
 
 # ---------- Invitations ----------

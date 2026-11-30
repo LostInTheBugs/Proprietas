@@ -1,7 +1,8 @@
 """Modifier ou supprimer une AG saisie par erreur ou d'essai (demande de Fred, 20/11/2026)."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
-from app.models.ag import AG, AgReponse, Resolution, Vote, VoteCorrespondance
+from app.models.ag import (AG, AgReponse, AgSondage, AgSondageCreneau, AgSondageProposition,
+                           AgSondageReponse, Resolution, Vote, VoteCorrespondance)
 from app.models.audit import AuditLog
 from app.models.exercice import Exercice
 from tests.conftest import auth
@@ -17,15 +18,26 @@ def test_supprimer_une_ag_et_tout_ce_qui_en_depend(client, db, copro_a, syndic_a
                headers=auth(token_a))
     lot = next(l for l in db.get(AG, ag_id).copropriete.lots if l.proprietaire_id == paul.id)
     client.post(f"/api/resolutions/{rid}/votes", json={"lot_id": lot.id, "voix": "contre"}, headers=auth(token_a))
-    client.post(f"/api/ag/{ag_id}/creneaux", json={"debut": f"{date.today() + timedelta(days=40)}T18:00:00"},
-                headers=auth(token_a))
+    # AG en sondage de dates, avec une réponse : tout doit partir avec elle.
+    r = client.post("/api/ag", json={"mode_date": "sondage", "sondage": {
+        "date_limite": (datetime.now() + timedelta(days=10)).isoformat(timespec="minutes"),
+        "propositions": [{"date": str(date.today() + timedelta(days=40)),
+                          "heure_debut": "18:00", "heure_fin": "19:00"}]}}, headers=auth(token_a))
+    assert r.status_code == 200, r.text
+    ag_sondage_id = r.json()["id"]
+    creneau_id = client.get(f"/api/ag/{ag_sondage_id}/sondage", headers=auth(token_a)) \
+        .json()["propositions"][0]["creneaux"][0]["id"]
+    assert client.put(f"/api/ag/{ag_sondage_id}/sondage/mes-disponibilites",
+                      json={"creneau_ids": [creneau_id]}, headers=auth(token_a)).status_code == 200
     r = client.delete(f"/api/ag/{ag_id}", headers=auth(token_a))
     assert r.status_code == 200, r.text
+    assert client.delete(f"/api/ag/{ag_sondage_id}", headers=auth(token_a)).status_code == 200
     db.expire_all()
     assert db.get(AG, ag_id) is None
-    for modele in (Resolution, Vote, AgReponse, VoteCorrespondance):
+    for modele in (AG, Resolution, Vote, AgReponse, VoteCorrespondance, AgSondage,
+                   AgSondageProposition, AgSondageCreneau, AgSondageReponse):
         assert db.query(modele).count() == 0, modele
-    assert db.query(AuditLog).filter(AuditLog.action == "ag_supprimee").count() == 1
+    assert db.query(AuditLog).filter(AuditLog.action == "ag_supprimee").count() == 2   # les deux AG
     assert client.get("/api/ag", headers=auth(token_a)).json() == []
 
 

@@ -46,8 +46,10 @@ def nom(u: User | None) -> str:
     return (u.nom_complet or u.email) if u is not None else "compte supprimé"
 
 
-def ouverture(ag: AG) -> datetime:
-    """Début de l'AG (sans heure : fin de la journée)."""
+def ouverture(ag: AG) -> datetime | None:
+    """Début de l'AG (sans heure : fin de la journée) ; None tant que la date n'est pas fixée."""
+    if ag.date is None:
+        return None
     try:
         h, m = (int(x) for x in (ag.heure or "").split(":")[:2])
         return datetime.combine(ag.date, time(h, m))
@@ -57,7 +59,8 @@ def ouverture(ag: AG) -> datetime:
 
 def reponses_ouvertes(ag: AG, maintenant: datetime | None = None) -> bool:
     """Le copropriétaire peut-il encore répondre ou changer d'avis ?"""
-    return ag.statut != "terminee" and (maintenant or datetime.now()) < ouverture(ag)
+    debut = ouverture(ag)
+    return debut is not None and ag.statut != "terminee" and (maintenant or datetime.now()) < debut
 
 
 def _lots(db: Session, copro_id: int) -> list[Lot]:

@@ -302,30 +302,52 @@ export interface Resolution {
 
 export interface AG {
   id: number;
-  date: string;
+  date: string | null; // null : date pas encore fixée (sondage de dates en cours)
   heure: string;
   type_ag: string;
   statut: string;
+  mode_date: "fixe" | "sondage";
   lieu: string;
   notes: string;
   rappel_jours: number;
   convocation_envoyee: boolean;
   lien_visio: string; // réunion en ligne : lien https de la visioconférence (vide : aucune)
+  sondage?: SondageResume | null;
   resolutions: Resolution[];
 }
 
-export interface CreneauVote {
+export interface SondageResume {
   id: number;
-  lot_id: number;
-  lot_numero: string;
-  dispo: boolean;
+  date_limite: string;
+  statut: string; // ouvert | clos
+  creneau_retenu_id: number | null;
 }
 
-export interface Creneau {
+export interface SondageCreneau {
   id: number;
   debut: string;
-  fin: string | null;
-  votes: CreneauVote[];
+  fin: string;
+  nb_disponibles: number;
+  tantiemes_disponibles: number;
+  meilleur: boolean;
+  ma_dispo: boolean;
+}
+
+export interface SondageProposition {
+  id: number;
+  date: string;
+  heure_debut: string;
+  heure_fin: string;
+  creneaux: SondageCreneau[];
+}
+
+export interface Sondage {
+  id: number;
+  ag_id: number;
+  date_limite: string;
+  statut: string; // ouvert | clos
+  creneau_retenu_id: number | null;
+  propositions: SondageProposition[];
 }
 
 export interface Invitation {
@@ -435,6 +457,8 @@ export interface Majorite {
 
 export const fmtEUR = (n: number) =>
   new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(n || 0);
+
+export const fmtDateOuDefinir = (d: string | null) => (d ? fmtDate(d) : "Date à définir");
 
 export const fmtDate = (d: string) =>
   new Date(d + (d.length === 10 ? "T00:00:00" : "")).toLocaleDateString("fr-FR", {

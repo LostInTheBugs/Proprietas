@@ -126,7 +126,8 @@ function MandatModal({ mandats, ags, onClose, onSaved }: {
   const [ids, setIds] = useState<number[]>([]);
   const [noms, setNoms] = useState("");
   const [error, setError] = useState("");
-  const passees = ags.filter((a) => a.date <= new Date().toISOString().slice(0, 10));
+  const passees = ags.filter((a): a is AG & { date: string } =>
+    a.date != null && a.date <= new Date().toISOString().slice(0, 10));
 
   async function save() {
     setError("");
