@@ -167,7 +167,7 @@ def test_email_de_test_avec_le_serveur_de_l_instance(client, db, copro_a, syndic
     r = client.post("/api/smtp/test", json={}, headers=auth(token_a))
     assert r.status_code == 200, r.text
     assert r.json()["ok"] is True and "instance" in r.json()["detail"]
-    assert [(e["host"], e["a"]) for e in smtp] == [("smtp.instance.fr", "noreply@instance.fr")]
+    assert [(e["host"], e["a"]) for e in smtp] == [("smtp.instance.fr", "syndic.a@test.fr")]
 
 
 def test_email_de_test_sans_rien(client, db, copro_a, syndic_a, token_a, smtp):

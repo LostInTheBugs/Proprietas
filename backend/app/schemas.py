@@ -1242,6 +1242,11 @@ class SmtpConfigIn(BaseModel):
     frontend_url: Optional[str] = None
 
 
+class SmtpTestIn(SmtpConfigIn):
+    """Réglages testés + destinataire du message de test (« Envoyer le test à »)."""
+    destinataire: Optional[str] = None
+
+
 class SmtpTestResult(BaseModel):
     ok: bool
     detail: str = ""
