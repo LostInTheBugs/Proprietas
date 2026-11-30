@@ -3,6 +3,7 @@
 ## 2026.11.069 — 2026-11-30
 
 - Assemblées générales : sondage de dates à la création (propositions par plage horaire, créneaux d'une heure, date limite de réponse, disponibilités par copropriétaire, totaux personnes/tantièmes, meilleur créneau, validation par le syndic) ; convocation bloquée tant que la date n'est pas fixée.
+- Sondage de dates : le syndic ajoute, modifie et supprime les plages horaires tant qu'aucune réponse n'existe ; dès la première réponse, l'écran indique que le sondage est figé et les refus du serveur (409, 422) s'affichent tels quels.
 
 ## 2026.11.068 — 2026-11-22
 

@@ -1,6 +1,6 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
-import type { AG, Sondage } from "../types";
+import type { AG, Sondage, SondageProposition } from "../types";
 import { fmtDate, fmtDateTime } from "../types";
 import { Badge, Button } from "./ui";
 
@@ -15,6 +15,8 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
   const [proprietaire, setProprietaire] = useState(false);
   const [choix, setChoix] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
+  const [edition, setEdition] = useState<{ id: number | null; date: string; heure_debut: string; heure_fin: string } | null>(null);
+  const [busyPlage, setBusyPlage] = useState(false);
 
   const load = useCallback(async () => {
     if (!ag.sondage) { setSondage(null); return; }
@@ -34,6 +36,10 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
   const limitePassee = new Date(sondage.date_limite).getTime() <= Date.now();
   const verrouille = clos || limitePassee;
   const retenu = sondage.propositions.flatMap((p) => p.creneaux).find((c) => c.id === sondage.creneau_retenu_id);
+  // Une réponse existe dès qu'un créneau compte au moins une personne : le serveur refuse alors toute
+  // modification des plages (409), donc l'écran n'affiche plus les boutons.
+  const reponsesExistent = sondage.propositions.some((p) => p.creneaux.some((c) => c.nb_disponibles > 0));
+  const plagesModifiables = isSyndic && !clos && !reponsesExistent;
 
   function basculer(id: number) {
     setChoix((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
@@ -65,6 +71,46 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
     }
   }
 
+  function nouvellePlage() {
+    const demain = new Date(Date.now() + 24 * 3600 * 1000);
+    const jour = new Date(demain.getTime() - demain.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    setEdition({ id: null, date: jour, heure_debut: "18:00", heure_fin: "20:00" });
+  }
+
+  function editerPlage(p: SondageProposition) {
+    setEdition({ id: p.id, date: p.date.slice(0, 10), heure_debut: p.heure_debut, heure_fin: p.heure_fin });
+  }
+
+  async function enregistrerPlage(e: FormEvent) {
+    e.preventDefault();
+    if (!edition) return;
+    setBusyPlage(true);
+    try {
+      const plage = { date: edition.date, heure_debut: edition.heure_debut, heure_fin: edition.heure_fin };
+      if (edition.id === null) await api.post<Sondage>(`/ag/${agId}/sondage/propositions`, plage);
+      else await api.put<Sondage>(`/sondage-propositions/${edition.id}`, plage);
+      setEdition(null);
+      await load(); // rechargement du sondage : plages et créneaux à jour
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Erreur"); // 409 et 422 du serveur, affichés tels quels
+    } finally {
+      setBusyPlage(false);
+    }
+  }
+
+  async function supprimerPlage(p: SondageProposition) {
+    if (!confirm(`Supprimer la plage du ${fmtDate(p.date)} (${p.heure_debut}–${p.heure_fin}) ?`)) return;
+    setBusyPlage(true);
+    try {
+      await api.del<Sondage>(`/sondage-propositions/${p.id}`);
+      await load();
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Erreur");
+    } finally {
+      setBusyPlage(false);
+    }
+  }
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -79,6 +125,54 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
         {!clos && limitePassee && " La date limite est passée : les réponses ne sont plus modifiables."}
         {!verrouille && " Chaque créneau coché est une heure où vous êtes disponible."}
       </p>
+
+      {isSyndic && (
+        <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+          {plagesModifiables && !edition && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-slate-500">
+                Tant qu'aucune réponse n'existe, vous pouvez ajouter, modifier ou supprimer les plages horaires.
+              </p>
+              <Button variant="secondary" className="px-2.5 py-1.5 text-xs" onClick={nouvellePlage}>
+                + Ajouter une plage
+              </Button>
+            </div>
+          )}
+          {!plagesModifiables && !clos && (
+            <p className="text-xs text-slate-500">
+              🔒 Sondage figé : des copropriétaires ont déjà répondu, les plages horaires ne peuvent plus changer.
+            </p>
+          )}
+          {edition && (
+            <form onSubmit={enregistrerPlage} className="flex flex-wrap items-end gap-3">
+              <label className="text-sm">
+                <span className="mb-1 block font-medium text-slate-600">Date</span>
+                <input type="date" required value={edition.date}
+                  onChange={(e) => setEdition({ ...edition, date: e.target.value })}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+              </label>
+              <label className="text-sm">
+                <span className="mb-1 block font-medium text-slate-600">Début</span>
+                <input type="time" required value={edition.heure_debut}
+                  onChange={(e) => setEdition({ ...edition, heure_debut: e.target.value })}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+              </label>
+              <label className="text-sm">
+                <span className="mb-1 block font-medium text-slate-600">Fin</span>
+                <input type="time" required value={edition.heure_fin}
+                  onChange={(e) => setEdition({ ...edition, heure_fin: e.target.value })}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+              </label>
+              <Button type="submit" className="px-2.5 py-1.5 text-xs" disabled={busyPlage}>
+                {busyPlage ? "Enregistrement…" : edition.id === null ? "Ajouter" : "Enregistrer"}
+              </Button>
+              <Button type="button" variant="ghost" className="px-2.5 py-1.5 text-xs" onClick={() => setEdition(null)}>
+                Annuler
+              </Button>
+            </form>
+          )}
+        </div>
+      )}
 
       <div className="overflow-x-auto rounded-lg border border-slate-200">
         <table className="w-full text-sm">
@@ -98,7 +192,22 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
                   <td colSpan={proprietaire && !verrouille ? 4 : 3} className="px-3 py-1.5 text-xs font-semibold text-slate-600">
                     {fmtDate(p.date)} · {p.heure_debut}–{p.heure_fin}
                   </td>
-                  {isSyndic && !clos && <td />}
+                  {isSyndic && !clos && (
+                    <td className="px-2 py-1.5 text-right">
+                      {plagesModifiables && (
+                        <div className="flex justify-end gap-1">
+                          <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={busyPlage}
+                            onClick={() => editerPlage(p)}>
+                            Modifier
+                          </Button>
+                          <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={busyPlage}
+                            onClick={() => supprimerPlage(p)}>
+                            Supprimer
+                          </Button>
+                        </div>
+                      )}
+                    </td>
+                  )}
                 </tr>
                 {p.creneaux.map((c) => (
                   <tr key={c.id} className={`border-b border-slate-50 last:border-0 ${c.meilleur ? "bg-indigo-50" : ""}`}>
