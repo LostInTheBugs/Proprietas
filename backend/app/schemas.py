@@ -995,7 +995,7 @@ class AGIn(_AgChamps):
                 raise ValueError("Un sondage de dates se crée avec le mode « sondage »")
         else:
             if self.date is not None:
-                raise ValueError("AG en sondage : la date n'est pas encore fixée (validez un créneau ensuite)")
+                raise ValueError("AG en sondage : la date n'est pas encore fixée (validez un début ensuite)")
             if self.sondage is None:
                 raise ValueError("Sondage de dates : indiquez la date limite et au moins une plage horaire")
         return self

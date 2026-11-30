@@ -103,7 +103,7 @@ export default function Ag() {
                 )}
                 {isSyndic && ag.type_ag !== "consultation_ecrite" && (
                   <Button variant="ghost" className="px-2 py-1 text-xs" disabled={ag.date == null}
-                    title={ag.date == null ? "Validez d'abord un créneau du sondage" : undefined}
+                    title={ag.date == null ? "Validez d'abord un début du sondage" : undefined}
                     onClick={() => { if (ag.date) setTypes({ agId: ag.id, jour: ag.date }); }}>
                     Résolutions types
                   </Button>
@@ -272,13 +272,13 @@ function AgExtras({ agId, ag, lots, isSyndic, onAgChanged, onError }: {
               </a>
               {isSyndic && (
                 <Button variant="secondary" className="px-2.5 py-1.5 text-xs" disabled={busy || ag.date == null}
-                  title={ag.date == null ? "Validez d'abord un créneau du sondage" : undefined} onClick={envoyerInvitations}>
+                  title={ag.date == null ? "Validez d'abord un début du sondage" : undefined} onClick={envoyerInvitations}>
                   {busy ? "Envoi…" : invitations.length > 0 ? "Renvoyer l'information" : "Informer par e-mail"}
                 </Button>
               )}
               {isSyndic && (
                 <Button variant="secondary" className="px-2.5 py-1.5 text-xs" disabled={busyPv || ag.date == null}
-                  title={ag.date == null ? "Validez d'abord un créneau du sondage" : undefined} onClick={envoyerPv}>
+                  title={ag.date == null ? "Validez d'abord un début du sondage" : undefined} onClick={envoyerPv}>
                   {busyPv ? "Envoi…" : "✉️ Envoyer le PV (information)"}
                 </Button>
               )}
@@ -286,7 +286,7 @@ function AgExtras({ agId, ag, lots, isSyndic, onAgChanged, onError }: {
           </div>
           {ag.date == null && (
             <p className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              La date n'est pas fixée : validez d'abord un créneau du sondage — l'information et le PV supposent une date.
+              La date n'est pas fixée : validez d'abord un début du sondage — l'information et le PV supposent une date.
             </p>
           )}
           <p className="mb-2 text-xs text-slate-500">
@@ -534,7 +534,7 @@ function AgModal({ initial, onClose, onSaved, onError }: {
   const [lieu, setLieu] = useState(initial?.lieu ?? "");
   const [rappelJours, setRappelJours] = useState(initial ? String(initial.rappel_jours) : "21");
   const [lienVisio, setLienVisio] = useState(initial?.lien_visio ?? "");
-  // Sondage encore ouvert : la date se fixe en validant un créneau, pas dans ce formulaire.
+  // Sondage encore ouvert : la date se fixe en validant un début, pas dans ce formulaire.
   const sondageOuvert = initial?.mode_date === "sondage" && initial?.sondage?.statut === "ouvert";
   // AG annuelle : résolutions types (pré-cochées : celles de chaque année) — à la création seulement.
   const [modele, choix, setChoix] = useModele(typeAg === "annuelle" && !initial && mode === "fixe" ? date : "");
@@ -606,7 +606,7 @@ function AgModal({ initial, onClose, onSaved, onError }: {
           </div>
         ) : (
           <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
-            Date à définir : elle sera fixée en validant un créneau du sondage. L'AG reste en « projet » ; vous la
+            Date à définir : elle sera fixée en validant un début du sondage. L'AG reste en « projet » ; vous la
             convoquerez ensuite.
           </p>
         )}
@@ -691,7 +691,7 @@ function AgModal({ initial, onClose, onSaved, onError }: {
         {mode === "sondage" && (
           <p className="text-xs text-slate-500">
             Les copropriétaires indiquent leurs disponibilités jusqu'à la date limite ; vous retenez ensuite un
-            créneau, puis vous convoquez l'assemblée.
+            début, puis vous convoquez l'assemblée.
           </p>
         )}
         <div className="flex justify-end gap-2">

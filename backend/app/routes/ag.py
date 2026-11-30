@@ -215,14 +215,14 @@ def update_ag(ag_id: int, data: AGUpdateIn, request: Request, db: Session = Depe
               user: User = Depends(require_syndic)):
     """Correction d'une AG (date, heure, type, statut, lieu, notes, e-mail automatique). Une approbation des comptes
     votée à cette AG suit sa nouvelle date. Tant que le sondage de dates est ouvert, la date se fixe en validant un
-    créneau (pas à la main) et l'AG ne peut pas être convoquée sans date."""
+    début (pas à la main) et l'AG ne peut pas être convoquée sans date."""
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
     approuves = _approbations_de(db, ag)
     avant = f"{ag.type_ag} du {sondage_ag.libelle_date(ag)}"
     sondage_ouvert = ag.mode_date == "sondage" and ag.sondage is not None and ag.sondage.statut == "ouvert"
     if sondage_ouvert and data.date is not None and data.date != ag.date:
-        raise HTTPException(422, "Le sondage de dates est ouvert : la date se fixe en validant un créneau, pas à la main.")
+        raise HTTPException(422, "Le sondage de dates est ouvert : la date se fixe en validant un début, pas à la main.")
     if data.statut == "convoquee" and (data.date or ag.date) is None:
         sondage_ag.exiger_date(ag)
     if data.type_ag == CONSULTATION and ag.type_ag != CONSULTATION:
@@ -254,7 +254,7 @@ def update_ag(ag_id: int, data: AGUpdateIn, request: Request, db: Session = Depe
 
 @router.delete("/ag/{ag_id}")
 def delete_ag(ag_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
-    """Supprime une AG saisie par erreur (ou d'essai) avec tout ce qui en dépend : résolutions et votes, créneaux,
+    """Supprime une AG saisie par erreur (ou d'essai) avec tout ce qui en dépend : résolutions et votes, sondage de dates,
     e-mails d'information, réponses et pouvoirs, votes par correspondance, notifications du PV. Une approbation
     des comptes votée à cette AG est retirée de l'exercice."""
     from app.models.ag import VoteCorrespondance

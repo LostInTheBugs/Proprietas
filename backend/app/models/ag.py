@@ -12,7 +12,7 @@ class AG(Base):
     # NULL = date pas encore fixée (AG créée avec un sondage de dates).
     date = Column(Date, nullable=True)
     heure = Column(String, default="")  # ex: "18:30"
-    # "fixe" (date saisie) ou "sondage" (date à choisir parmi les créneaux proposés).
+    # "fixe" (date saisie) ou "sondage" (date à choisir parmi les débuts proposés).
     mode_date = Column(String(16), nullable=False, default="fixe", server_default="fixe")
     type_ag = Column(String, default="annuelle")  # annuelle | extraordinaire | consultation_ecrite
     statut = Column(String, default="projet")  # projet | convoquee | terminee
