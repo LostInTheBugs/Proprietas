@@ -47,6 +47,11 @@ class AgSondage(Base):
     debut_retenu = Column(DateTime, nullable=True)          # début d'AG retenu par le syndic (sondage clos)
     cree_le = Column(DateTime, nullable=False, default=datetime.now)
     valide_le = Column(DateTime, nullable=True)
+    # Suivi des e-mails du sondage (tâche 115) : date du dernier envoi de l'invitation, de la dernière relance
+    # aux non-répondants, et du rappel automatique au syndic (une seule fois par sondage).
+    invitation_envoyee_le = Column(DateTime, nullable=True)
+    relance_envoyee_le = Column(DateTime, nullable=True)
+    rappel_syndic_envoye_le = Column(DateTime, nullable=True)
 
     ag = relationship("AG", back_populates="sondage")
     propositions = relationship("AgSondageProposition", back_populates="sondage",
