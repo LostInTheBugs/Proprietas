@@ -35,6 +35,7 @@ from app.models.copropriete import Copropriete
 from app.models.user import User, UserCopro
 from app.services import sauvegarde as svc
 from app.services.emailer import EmailError, adresse_publique, config_smtp, envoyer_email
+from app.services.envoi_serie import expedition_de, session_courte
 
 DOSSIER = "Sauvegardes"
 INTERVALLE = timedelta(days=7)
@@ -52,24 +53,32 @@ def lister(st_drive) -> list[dict]:
 
 
 def sauvegarder(db: Session, copro, instance, st_drive, maintenant: datetime | None = None) -> dict:
-    """Dépose une sauvegarde sur le drive et supprime les plus anciennes. HTTPException / StockageIndisponible."""
+    """Dépose une sauvegarde sur le drive et supprime les plus anciennes. HTTPException / StockageIndisponible.
+
+    Les données sont lues puis la connexion est rendue (`exporter` commite avant d'écrire
+    l'archive) : ni le ZIP ni l'envoi sur le drive ne tiennent une session ouverte.
+    """
     maintenant = maintenant or datetime.now()
-    if not copro.drive_sauvegarde_password:
+    mot_de_passe = copro.drive_sauvegarde_password
+    if not mot_de_passe:
         raise HTTPException(422, "Choisissez d'abord le mot de passe des sauvegardes.")
+    cid = copro.id
     fd, chemin = tempfile.mkstemp(suffix=".zip")
     try:
         with os.fdopen(fd, "wb") as sortie:
-            manifest = svc.exporter(db, copro, instance, sortie, mot_de_passe=copro.drive_sauvegarde_password,
+            manifest = svc.exporter(db, copro, instance, sortie, mot_de_passe=mot_de_passe,
                                     donnees_personnelles=True, fichiers=True, liens_drive=True)
         nom = st_drive.nom_libre(DOSSIER, f"Sauvegarde {maintenant:%Y-%m-%d %Hh%M}.zip")
         taille = os.path.getsize(chemin)
         with open(chemin, "rb") as flux:
-            st_drive.enregistrer(nom, flux)
+            st_drive.enregistrer(nom, flux)          # upload : aucune session ouverte
         if st_drive.taille(nom) != taille:
             raise StockageIndisponible("Sauvegarde incomplète sur le drive.")
     finally:
         os.unlink(chemin)
-    copro.drive_sauvegarde_derniere, copro.drive_sauvegarde_erreur = maintenant, ""
+    (db.query(Copropriete).filter(Copropriete.id == cid)
+     .update({Copropriete.drive_sauvegarde_derniere: maintenant, Copropriete.drive_sauvegarde_erreur: ""},
+             synchronize_session="fetch"))
     db.commit()
     supprimees = 0
     try:
@@ -89,21 +98,28 @@ def prochaine(copro) -> datetime | None:
 
 
 def _prevenir(db: Session, copro, sujet: str, corps: str) -> int:
-    """E-mail aux syndics de la copropriété (best effort : un échec d'envoi est seulement journalisé)."""
+    """E-mail aux syndics de la copropriété (best effort : un échec d'envoi est seulement journalisé).
+
+    Destinataires et réglages sont lus d'abord, la connexion rendue, puis les envois partent
+    sur ces données simples (`envoi_serie.Expedition`).
+    """
     if config_smtp(copro) is None:
         log.warning("Copropriété %s : pas de réglages d'envoi d'e-mails, syndics non prévenus.", copro.id)
         return 0
+    cid = copro.id
+    expedition = expedition_de(copro)
     syndics = (db.query(User).join(UserCopro, UserCopro.user_id == User.id)
-               .filter(UserCopro.copropriete_id == copro.id, User.role == "syndic", User.is_demo.isnot(True)).all())
+               .filter(UserCopro.copropriete_id == cid, User.role == "syndic", User.is_demo.isnot(True)).all())
+    destinataires = [(u.email, u.prenom or "", u.nom or "") for u in syndics
+                     if u.email and not svc.est_a_completer(u.email)]
+    db.commit()          # lectures terminées : la connexion retourne au pool pendant les envois
     envoyes = 0
-    for u in syndics:
-        if not u.email or svc.est_a_completer(u.email):
-            continue
+    for email, prenom, nom in destinataires:
         try:
-            envoyer_email(copro, u.email, sujet, corps)
+            envoyer_email(expedition, email, sujet, corps)
             envoyes += 1
         except Exception as e:  # noqa: BLE001 — jamais bloquant pour les sauvegardes des autres copropriétés
-            log.warning("Copropriété %s : e-mail à %s non envoyé (%s)", copro.id, u.email,
+            log.warning("Copropriété %s : e-mail à %s non envoyé (%s)", cid, email,
                         e if isinstance(e, EmailError) else type(e).__name__)
     return envoyes
 
@@ -131,40 +147,57 @@ def _corps_echec(copro, detail: str) -> str:
     return "\n".join(lignes)
 
 
-def run_sauvegardes_drive(db: Session, maintenant: datetime | None = None) -> dict:
-    """Passage du planificateur : sauvegarde les copropriétés dont c'est le tour."""
+def run_sauvegardes_drive(db: Session, maintenant: datetime | None = None, fabrique=None) -> dict:
+    """Passage du planificateur : sauvegarde les copropriétés dont c'est le tour.
+
+    Une session courte par copropriété, refermée après sa sauvegarde : le ZIP et l'envoi sur
+    le drive se font sans session ouverte.
+    """
     maintenant = maintenant or datetime.now()
+    fabrique = fabrique or (lambda: session_courte(db))
     stats = {"sauvegardes": 0, "echecs": 0}
     reglages = get_settings()
     if not reglages.drive_actif:
         return stats
     from app.routes import documents      # stockage de l'instance, au même endroit que les documents
-    copros = db.query(Copropriete).filter(Copropriete.drive_type.in_(drive.TYPES),
-                                          Copropriete.drive_sauvegarde_auto.is_(True)).all()
-    for copro in copros:
-        if copro.drive_sauvegarde_derniere and maintenant - copro.drive_sauvegarde_derniere < INTERVALLE:
-            continue
-        if copro.drive_sauvegarde_tentative and maintenant - copro.drive_sauvegarde_tentative < REPRISE:
-            continue
-        copro.drive_sauvegarde_tentative = maintenant
-        db.commit()
-        en_echec = bool(copro.drive_sauvegarde_erreur)        # déjà en échec : syndics déjà prévenus
+    lecture = fabrique()
+    try:
+        ids = [c.id for c in (lecture.query(Copropriete)
+                              .filter(Copropriete.drive_type.in_(drive.TYPES),
+                                      Copropriete.drive_sauvegarde_auto.is_(True))
+                              .all())
+               if not (c.drive_sauvegarde_derniere and maintenant - c.drive_sauvegarde_derniere < INTERVALLE)
+               and not (c.drive_sauvegarde_tentative and maintenant - c.drive_sauvegarde_tentative < REPRISE)]
+    finally:
+        lecture.close()
+    for cid in ids:
+        court = fabrique()
         try:
-            st = drive.stockage_drive(copro, reglages.drive_reseau_local)
-            sauvegarder(db, copro, documents._stockage(), st, maintenant)
-            stats["sauvegardes"] += 1
-            if en_echec:
-                _prevenir(db, copro, f"Proprietas — sauvegarde de « {copro.nom} » rétablie",
-                          f"Bonjour,\n\nLa sauvegarde automatique de « {copro.nom} » sur son drive fonctionne de "
-                          f"nouveau (sauvegarde du {maintenant:%d/%m/%Y à %H:%M}).\n\n— Proprietas — {copro.nom}")
-        except Exception as e:  # noqa: BLE001 — une copropriété en échec n'arrête pas les autres
-            db.rollback()
-            detail = e.detail if isinstance(e, HTTPException) else str(e)
-            copro.drive_sauvegarde_erreur = f"{maintenant:%d/%m/%Y %H:%M} : {detail}"[:300]
-            db.commit()
-            stats["echecs"] += 1
-            log.warning("Sauvegarde sur le drive en échec (copropriété %s) : %s", copro.id, detail)
-            if not en_echec:
-                _prevenir(db, copro, f"Proprietas — la sauvegarde de « {copro.nom} » a échoué",
-                          _corps_echec(copro, detail))
+            copro = court.get(Copropriete, cid)
+            if copro is None:
+                continue
+            copro.drive_sauvegarde_tentative = maintenant
+            court.commit()
+            en_echec = bool(copro.drive_sauvegarde_erreur)        # déjà en échec : syndics déjà prévenus
+            try:
+                st = drive.stockage_drive(copro, reglages.drive_reseau_local)
+                sauvegarder(court, copro, documents._stockage(), st, maintenant)
+                stats["sauvegardes"] += 1
+                if en_echec:
+                    _prevenir(court, copro, f"Proprietas — sauvegarde de « {copro.nom} » rétablie",
+                              f"Bonjour,\n\nLa sauvegarde automatique de « {copro.nom} » sur son drive fonctionne "
+                              f"de nouveau (sauvegarde du {maintenant:%d/%m/%Y à %H:%M}).\n\n"
+                              f"— Proprietas — {copro.nom}")
+            except Exception as e:  # noqa: BLE001 — une copropriété en échec n'arrête pas les autres
+                court.rollback()
+                detail = e.detail if isinstance(e, HTTPException) else str(e)
+                copro.drive_sauvegarde_erreur = f"{maintenant:%d/%m/%Y %H:%M} : {detail}"[:300]
+                court.commit()
+                stats["echecs"] += 1
+                log.warning("Sauvegarde sur le drive en échec (copropriété %s) : %s", cid, detail)
+                if not en_echec:
+                    _prevenir(court, copro, f"Proprietas — la sauvegarde de « {copro.nom} » a échoué",
+                              _corps_echec(copro, detail))
+        finally:
+            court.close()
     return stats

@@ -7,6 +7,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
 from app.core.database import SessionLocal
+from app.services.envoi_serie import session_courte
 from app.services.relance_auto import run_relances_auto
 from app.services.rappels_ag import run_rappels_ag, run_rappels_sondage
 
@@ -70,7 +71,8 @@ def _tick_drive_attente() -> None:
     from app.services.drive_fichiers import run_ranger_en_attente
     db = SessionLocal()
     try:
-        run_ranger_en_attente(db)
+        # Une session courte par copropriété et par fichier ; le transfert se fait sans session.
+        run_ranger_en_attente(db, fabrique=lambda: session_courte(db))
     except Exception:
         log.exception("Erreur pendant le rangement des dépôts en attente du drive")
     finally:
@@ -82,8 +84,18 @@ def _tick_supervision() -> None:
     from app.services.supervision import releve
     db = SessionLocal()
     try:
-        releve(db)
-        bilan = verifier(db)
+        # Relevé et alertes : deux unités de travail, deux sessions courtes (les alertes
+        # rendent leur connexion pendant les envois SMTP).
+        court = session_courte(db)
+        try:
+            releve(court)
+        finally:
+            court.close()
+        court = session_courte(db)
+        try:
+            bilan = verifier(court)
+        finally:
+            court.close()
         if any(bilan.values()):
             log.info("Supervision : %s", bilan)
     except Exception:
@@ -101,15 +113,18 @@ def stop_scheduler() -> None:
 
 
 def _tick_relances() -> None:
-    db = SessionLocal()
+    db = SessionLocal()                      # session de base : elle ne sert qu'à créer les sessions courtes
+    fabrique = lambda: session_courte(db)    # noqa: E731
     try:
-        stats = run_relances_auto(db)
+        # Chaque service ouvre une session courte par unité de travail (copropriété, AG, sondage,
+        # sauvegarde) et la referme : aucun travail réseau ne tient de connexion au pool.
+        stats = run_relances_auto(db, fabrique=fabrique)
         if stats["copros"] > 0 or stats["envoyes"] > 0:
             log.info("Relances auto : %s", stats)
-        stats_ag = run_rappels_ag(db)
+        stats_ag = run_rappels_ag(db, fabrique=fabrique)
         if stats_ag["ag_rappel"] > 0:
             log.info("Rappels AG : %s", stats_ag)
-        stats_sondage = run_rappels_sondage(db)
+        stats_sondage = run_rappels_sondage(db, fabrique=fabrique)
         if stats_sondage["envoyes"] > 0 or stats_sondage["erreurs"]:
             log.info("Rappels de sondage : %s", stats_sondage)
         from app.services.factures import run_rappels
@@ -117,7 +132,7 @@ def _tick_relances() -> None:
         if stats_factures["avant"] or stats_factures["retard"]:
             log.info("Rappels des factures à payer : %s", stats_factures)
         from app.services.drive_sauvegarde import run_sauvegardes_drive
-        stats_drive = run_sauvegardes_drive(db)
+        stats_drive = run_sauvegardes_drive(db, fabrique=fabrique)
         if stats_drive["sauvegardes"] or stats_drive["echecs"]:
             log.info("Sauvegardes sur le drive : %s", stats_drive)
     except Exception:

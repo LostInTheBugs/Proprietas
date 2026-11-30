@@ -97,6 +97,11 @@ def lancer_diagnostic(db: Session, copro: Copropriete, instance) -> list[dict]:
     url = (instance.public_url or "").strip().rstrip("/")
     host = urlparse(url).hostname if url else None
 
+    # La couverture 2FA se lit en base AVANT les appels HTTP : la connexion retourne au pool
+    # pendant les vérifications réseau (URL publique, certificat, DNS, en-têtes, rate-limit).
+    res_2fa = _check_2fa(db, copro)
+    db.commit()
+
     resultats.append(item(
         "url", "URL publique configurée",
         "ok" if url else "echec",
@@ -192,8 +197,8 @@ def lancer_diagnostic(db: Session, copro: Copropriete, instance) -> list[dict]:
     else:
         resultats.append(item("ratelimit", "Limiteur anti-force brute", "ignore", ""))
 
-    # 7. Couverture 2FA des comptes de la copropriété active
-    resultats.append(_check_2fa(db, copro))
+    # 7. Couverture 2FA des comptes de la copropriété active (calculée avant les appels réseau)
+    resultats.append(res_2fa)
 
     # 8. Clé secrète : longueur, et rappel de la garder (jamais affichée)
     resultats.append(_check_cle())

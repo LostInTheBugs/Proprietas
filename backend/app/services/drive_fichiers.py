@@ -19,6 +19,7 @@ import os
 import tempfile
 import time
 import uuid
+from types import SimpleNamespace
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -26,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.core import drive
 from app.core.stockage import BLOC, NomInvalide, StockageIndisponible
 from app.models.document import Document
+from app.services.envoi_serie import session_courte
 
 LOT_FICHIERS = 10            # fichiers par appel
 LOT_SECONDES = 40            # durée visée d'un appel
@@ -51,14 +53,24 @@ def _documents(db: Session, copro, emplacement: str):
 
 
 def _transferer(db: Session, copro, source, destination, depuis: str, vers: str, nom_destination) -> dict:
-    """Déplace un lot de fichiers de `source` vers `destination` ; bilan du lot et reste à faire."""
+    """Déplace un lot de fichiers de `source` vers `destination` ; bilan du lot et reste à faire.
+
+    Une session courte lit les métadonnées du lot et se referme ; la copie et l'envoi se font
+    sans session ; une autre session courte, rouverte sur le même identifiant, enregistre la
+    fiche du document. Aucun transfert ne tient de connexion au pool.
+    """
     debut = time.monotonic()
     bilan = {"deplaces": 0, "introuvables": [], "restants": 0}
     ignores = set()
-    for doc in _documents(db, copro, depuis).all():
+    cid = copro.id
+    docs = [(d.id, d.fichier, d.libelle, d.categorie, d.date_ajout)
+            for d in _documents(db, copro, depuis).all()]
+    db.commit()          # métadonnées lues : la connexion retourne au pool pendant le transfert
+    for doc_id, ancien, libelle, categorie, date_ajout in docs:
         if bilan["deplaces"] >= LOT_FICHIERS or time.monotonic() - debut > LOT_SECONDES:
             break
-        ancien = doc.fichier
+        doc = SimpleNamespace(id=doc_id, fichier=ancien, libelle=libelle,
+                              categorie=categorie, date_ajout=date_ajout)
         try:
             if not source.existe(ancien):
                 raise FileNotFoundError(ancien)
@@ -71,17 +83,31 @@ def _transferer(db: Session, copro, source, destination, depuis: str, vers: str,
                 raise StockageIndisponible(f"Copie incomplète de « {doc.libelle} » : rien n'a été modifié.")
         except (FileNotFoundError, NomInvalide):
             # Fichier absent à l'origine : la fiche reste telle quelle, signalée.
-            bilan["introuvables"].append({"id": doc.id, "libelle": doc.libelle})
-            ignores.add(doc.id)
+            bilan["introuvables"].append({"id": doc_id, "libelle": libelle})
+            ignores.add(doc_id)
             continue
-        doc.fichier, doc.emplacement, doc.taille, doc.empreinte = nouveau, vers, taille, empreinte
-        db.commit()
+        court = session_courte(db)
+        try:
+            fiche = court.get(Document, doc_id)
+            if fiche is not None:
+                fiche.fichier, fiche.emplacement, fiche.taille, fiche.empreinte = nouveau, vers, taille, empreinte
+                court.commit()
+        finally:
+            court.close()
         try:
             source.supprimer(ancien)
         except (StockageIndisponible, NomInvalide):
             pass            # un double reste à l'origine : sans conséquence pour l'application
         bilan["deplaces"] += 1
-    bilan["restants"] = _documents(db, copro, depuis).filter(Document.id.notin_(ignores or {-1})).count()
+    # Reste à faire : compté dans une session courte, sur la copropriété seule.
+    compte = session_courte(db)
+    try:
+        bilan["restants"] = (compte.query(Document)
+                             .filter(Document.copropriete_id == cid, Document.emplacement == depuis,
+                                     Document.fichier != "", Document.id.notin_(ignores or {-1}))
+                             .count())
+    finally:
+        compte.close()
     return bilan
 
 
@@ -111,28 +137,48 @@ def octets_en_attente(db: Session, copro=None) -> int:
     return int(q.scalar() or 0)
 
 
-def run_ranger_en_attente(db: Session) -> dict:
-    """Passage du planificateur : range sur leur drive les dépôts en attente, copropriété par copropriété."""
+def run_ranger_en_attente(db: Session, fabrique=None) -> dict:
+    """Passage du planificateur : range sur leur drive les dépôts en attente, copropriété par copropriété.
+
+    Une session courte par copropriété (refermée après elle) et une par fichier dans
+    `_transferer` : le transfert lui-même ne tient aucune connexion.
+    """
     from app.core.config import get_settings
     from app.models.copropriete import Copropriete
     from app.routes import documents      # stockage de l'instance, au même endroit que les documents
+    fabrique = fabrique or (lambda: session_courte(db))
     stats = {"ranges": 0, "en_attente": 0}
     reglages = get_settings()
-    ids = [i for (i,) in db.query(Document.copropriete_id).filter(Document.emplacement == ATTENTE).distinct()]
-    for copro in db.query(Copropriete).filter(Copropriete.id.in_(ids or [-1])).all():
+    lecture = fabrique()
+    try:
+        ids = [i for (i,) in lecture.query(Document.copropriete_id)
+               .filter(Document.emplacement == ATTENTE).distinct()]
+    finally:
+        lecture.close()
+    for cid in ids:
+        court = fabrique()
         try:
+            copro = court.get(Copropriete, cid)
+            if copro is None:
+                continue
             st = drive.stockage_drive(copro, reglages.drive_reseau_local)
             if st is None:
                 continue
             for _ in range(100):
-                bilan = ranger_en_attente(db, copro, documents._stockage(), st)
+                bilan = ranger_en_attente(court, copro, documents._stockage(), st)
                 stats["ranges"] += bilan["deplaces"]
                 if not bilan["restants"] or not bilan["deplaces"]:
                     break
         except Exception as e:  # noqa: BLE001 — drive toujours injoignable : on réessaiera au prochain passage
-            db.rollback()
-            log.info("Copropriété %s : dépôts en attente du drive non rangés (%s)", copro.id, e)
-    stats["en_attente"] = db.query(Document).filter(Document.emplacement == ATTENTE).count()
+            court.rollback()
+            log.info("Copropriété %s : dépôts en attente du drive non rangés (%s)", cid, e)
+        finally:
+            court.close()
+    compte = fabrique()
+    try:
+        stats["en_attente"] = compte.query(Document).filter(Document.emplacement == ATTENTE).count()
+    finally:
+        compte.close()
     if stats["ranges"]:
         log.info("Dépôts en attente rangés sur le drive : %s", stats)
     return stats
@@ -146,14 +192,20 @@ def rapatrier(db: Session, copro, instance, st_drive) -> dict:
 
 
 def verifier(db: Session, copro, st_drive) -> dict:
-    """État du drive : documents dont le fichier manque, fichiers rattachés à aucun document."""
+    """État du drive : documents dont le fichier manque, fichiers rattachés à aucun document.
+
+    Les fiches sont lues d'abord ; la connexion est rendue avant d'interroger le drive.
+    """
+    docs = [(d.id, d.libelle, d.categorie, d.fichier, bool(d.empreinte))
+            for d in _documents(db, copro, "drive").all()]
+    db.commit()          # lectures terminées : la connexion retourne au pool pendant l'appel au drive
     sur_le_drive = st_drive.lister_arbre()
-    docs = _documents(db, copro, "drive").all()
-    attendus = {d.fichier for d in docs}
+    attendus = {f for _, _, _, f, _ in docs}
     return {
         "verifies": len(docs),
-        "introuvables": [{"id": d.id, "libelle": d.libelle, "categorie": d.categorie, "fichier": d.fichier,
-                          "retrouvable": bool(d.empreinte)} for d in docs if d.fichier not in sur_le_drive],
+        "introuvables": [{"id": i, "libelle": libelle, "categorie": categorie, "fichier": fichier,
+                          "retrouvable": retrouvable}
+                         for i, libelle, categorie, fichier, retrouvable in docs if fichier not in sur_le_drive],
         # Le dossier des sauvegardes (services/drive_sauvegarde.py) n'est pas un dossier de documents.
         "non_rattaches": [{"chemin": c, "taille": t} for c, t in sorted(sur_le_drive.items())
                           if c not in attendus and not c.startswith("Sauvegardes/")],

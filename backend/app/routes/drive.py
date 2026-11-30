@@ -133,6 +133,7 @@ def tester(data: DriveIn, db: Session = Depends(get_db), user: User = Depends(re
     """Essaie les réglages du formulaire sans rien enregistrer."""
     _autorise()
     st = _preparer(data, get_or_create_copro(db, user))
+    db.commit()          # réglages lus : la connexion retourne au pool pendant l'essai d'écriture
     try:
         st.verifier_ecriture()
     except StockageIndisponible as e:
@@ -184,6 +185,7 @@ def enregistrer(data: DriveIn, request: Request, db: Session = Depends(get_db),
     if _dossier_deja_pris(db, copro, "webdav", st.url, dossier):
         raise HTTPException(409, "Ce dossier du drive est déjà celui d'une autre copropriété de cette instance : "
                                  "choisissez-en un autre.")
+    db.commit()          # vérifications lues : la connexion retourne au pool pendant l'essai d'écriture
     try:
         st.verifier_ecriture()
     except StockageIndisponible as e:
@@ -444,6 +446,7 @@ def google_retour(request: Request, state: str = "", code: str = "", error: str 
     if n and (copro.drive_type != "google" or dossier != copro.drive_dossier):
         return _vers_reglages("Des documents sont sur le drive actuel : rapatriez-les d'abord.", False)
     from app.core.drive_google import StockageGoogleDrive, echanger_code
+    db.commit()          # lectures terminées : la connexion retourne au pool pendant les appels à Google
     try:
         jeton = echanger_code(app_google.client_id, app_google.client_secret, code, _retour(request))
         st = StockageGoogleDrive(app_google.client_id, app_google.client_secret, jeton, dossier)

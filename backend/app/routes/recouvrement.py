@@ -191,8 +191,14 @@ def mise_en_demeure_pdf(lot_id: int, db: Session = Depends(get_db), user: User =
     lignes = [l for l in svc.appels_lot(db, copro, lot) if l["restant_du"] > svc.D("0.005") and l["echu"]]
     if not lignes:
         raise HTTPException(400, "Aucune provision échue impayée : la mise en demeure n'est pas justifiée.")
-    buf = generer_mise_en_demeure_pdf(copro, lot, _proprio(db, lot), lignes, user.nom or "",
-                                      annexes=ensembles.annexes(db, lot))
+    proprietaire = _proprio(db, lot)
+    annexes = ensembles.annexes(db, lot)
+    syndic_nom = user.nom or ""
+    # Données lues : les objets sont détachés (attributs chargés, plus de rechargement) puis la
+    # connexion retourne au pool pendant le rendu reportlab.
+    db.expunge_all()
+    db.commit()
+    buf = generer_mise_en_demeure_pdf(copro, lot, proprietaire, lignes, syndic_nom, annexes=annexes)
     return StreamingResponse(
         buf, media_type="application/pdf",
         headers={"Content-Disposition": _content_disposition(f"mise-en-demeure-lot-{lot.numero}.pdf")},
