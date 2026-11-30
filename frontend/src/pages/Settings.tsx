@@ -42,6 +42,12 @@ export default function Settings() {
   }, [me?.role]);
   // Nouveau mot de passe SMTP (le mot de passe actuel n'est jamais renvoyé par le backend)
   const [smtpPassword, setSmtpPassword] = useState("");
+  // Destinataire du test SMTP : par défaut l'adresse du compte connecté (issue #124).
+  const [smtpTestTo, setSmtpTestTo] = useState("");
+  useEffect(() => {
+    const adresse = me?.email;
+    if (adresse) setSmtpTestTo((v) => v || adresse);
+  }, [me?.email]);
   const [prochaineDate, setProchaineDate] = useState<string | null>(null);
   // Thème d'affichage (préférence personnelle, conservée sur le compte)
   const [choixTheme, setChoixTheme] = useState<Theme>(getStoredTheme());
@@ -231,6 +237,7 @@ export default function Settings() {
         email_expediteur: copro.email_expediteur, frontend_url: copro.frontend_url,
       };
       if (smtpPassword.trim()) payload.smtp_password = smtpPassword.trim();
+      payload.destinataire = smtpTestTo.trim();
       const res = await api.post<{ ok: boolean; detail: string }>("/smtp/test", payload);
       setSmtpTest(res);
     } catch (e) {
@@ -504,6 +511,13 @@ export default function Settings() {
           <div className="grid grid-cols-2 gap-3">
             <Input label="Expéditeur" value={copro.email_expediteur} onChange={(e) => setCopro({ ...copro, email_expediteur: e.target.value })} placeholder="syndic@votre-domaine.fr" />
             <Input label="Adresse publique de l'app" value={copro.frontend_url} onChange={(e) => setCopro({ ...copro, frontend_url: e.target.value })} placeholder="https://proprietas.cloudfr.net" />
+          </div>
+          <div>
+            <Input label="Envoyer le test à" type="email" value={smtpTestTo}
+              onChange={(e) => setSmtpTestTo(e.target.value)} placeholder="vous@votre-domaine.fr" />
+            <p className="mt-1 text-xs text-slate-500">
+              Le test part vers cette adresse (par défaut, celle de votre compte) — jamais vers l'expéditeur.
+            </p>
           </div>
           {isSyndic && (
             <div className="flex gap-2">

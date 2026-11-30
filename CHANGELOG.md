@@ -1,3 +1,7 @@
+## 2026.11.073 — 2026-11-30
+
+- Réglages → E-mails : l'e-mail de test SMTP part vers un destinataire choisi — par défaut l'adresse du compte connecté — et non plus vers l'adresse expéditeur, qui peut être fictive (`noreply@…`) ; un champ « Envoyer le test à » permet de la changer, une adresse invalide ou absente est refusée (422) avec un message explicite, et le message de confirmation indique l'adresse destinataire.
+
 ## 2026.11.072 — 2026-11-30
 
 - Assemblées générales : le syndic invite par e-mail les copropriétaires au sondage de dates (plages proposées, durée estimée, date limite, lien vers l'AG), relance ceux qui n'ont pas répondu et voit avant l'envoi les destinataires et les adresses manquantes, puis les envois et les échecs ; chaque envoi est inscrit au journal d'audit.
