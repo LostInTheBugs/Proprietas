@@ -13,12 +13,12 @@ from app.models.appel import AppelFonds, AppelLot
 from app.models.mouvement import Mouvement
 from app.routes.copro import get_or_create_copro
 from app.routes.relances import _etat_lots
-from app.services import avances
+from app.services import avances, envoi_serie
 from app.routes.documents import _content_disposition   # noms accentués (en-tête HTTP en latin-1)
 from app.services.compte_gestion import generer_compte_gestion_pdf
 from app.services.quittances import generer_quittances_pdf
 from app.services.rapport_annuel import generer_rapport_annuel_pdf
-from app.services.emailer import envoyer_email, situation_texte, EmailError
+from app.services.emailer import envoyer_email, situation_texte
 from app.core.money import D, arrondi, somme
 from app.schemas import InvitationsResult
 
@@ -114,44 +114,55 @@ def envoyer_situation_fonds(request: Request, db: Session = Depends(get_db), use
     from app.models.exercice import Exercice, BudgetLine
     from app.models.copropriete import Copropriete
     copro = get_or_create_copro(db, user)
-    ex = (db.query(Exercice)
-          .filter(Exercice.copropriete_id == copro.id, Exercice.cloture == False)
-          .order_by(Exercice.annee.desc()).first())
-    if not ex:
-        ex = (db.query(Exercice).filter(Exercice.copropriete_id == copro.id)
+    acteur = envoi_serie.acteur_de(user)
+    syndic_nom = user.nom or "le syndic"
+
+    def charger(session):
+        ex = (session.query(Exercice)
+              .filter(Exercice.copropriete_id == copro.id, Exercice.cloture == False)
               .order_by(Exercice.annee.desc()).first())
-    if not ex:
-        raise HTTPException(404, "Aucun exercice — créez d'abord l'exercice en cours dans l'onglet Comptes")
+        if not ex:
+            ex = (session.query(Exercice).filter(Exercice.copropriete_id == copro.id)
+                  .order_by(Exercice.annee.desc()).first())
+        if not ex:
+            raise HTTPException(404, "Aucun exercice — créez d'abord l'exercice en cours dans l'onglet Comptes")
 
-    budget = somme(b.montant for b in db.query(BudgetLine).filter(BudgetLine.exercice_id == ex.id).all())
-    objectif_ft = arrondi(budget * D("0.05"))
-    ft_encaisse = arrondi(somme(m.montant for m in db.query(Mouvement).filter(
-        Mouvement.type == "encaissement", Mouvement.categorie == "fonds_travaux").all()))
-    ft_depense = arrondi(somme(m.montant for m in db.query(Mouvement).filter(
-        Mouvement.type == "depense", Mouvement.categorie == "fonds_travaux").all()))
-    ft_encours = arrondi(ft_encaisse - ft_depense)
+        budget = somme(b.montant for b in session.query(BudgetLine).filter(BudgetLine.exercice_id == ex.id).all())
+        objectif_ft = arrondi(budget * D("0.05"))
+        ft_encaisse = arrondi(somme(m.montant for m in session.query(Mouvement).filter(
+            Mouvement.type == "encaissement", Mouvement.categorie == "fonds_travaux").all()))
+        ft_depense = arrondi(somme(m.montant for m in session.query(Mouvement).filter(
+            Mouvement.type == "depense", Mouvement.categorie == "fonds_travaux").all()))
+        ft_encours = arrondi(ft_encaisse - ft_depense)
 
-    envoye, sans_email, erreurs = 0, 0, []
-    for e in _etat_lots(db, copro):
-        p = e["personne"]
-        if not p or not p.email:
-            sans_email += 1
-            continue
-        sujet = f"Situation du fonds de travaux — {copro.nom}"
-        corps = situation_texte(
-            copro, p.prenom, e["lot"].numero, e["solde"],
-            ft_encaisse, ft_depense, ft_encours, objectif_ft,
-            user.nom or "le syndic",
-        )
-        try:
-            envoyer_email(copro, p.email, sujet, corps)
-            envoye += 1
-        except EmailError as err:
-            erreurs.append(f"{p.prenom} {p.nom}: {err}")
-    audit.enregistrer(db, "situation_fonds", user=user, copro_id=copro.id,
-                      detail=f"{envoye} envoi(s), {sans_email} sans email", request=request)
-    db.commit()
-    return InvitationsResult(envoyes=envoye, sans_email=sans_email, erreurs=erreurs)
+        courriels, sans_email = [], 0
+        for e in _etat_lots(session, copro):
+            p = e["personne"]
+            if not p or not p.email:
+                sans_email += 1
+                continue
+            sujet = f"Situation du fonds de travaux — {copro.nom}"
+            corps = situation_texte(
+                copro, p.prenom, e["lot"].numero, e["solde"],
+                ft_encaisse, ft_depense, ft_encours, objectif_ft,
+                syndic_nom,
+            )
+            courriels.append(envoi_serie.Courriel(
+                destinataire=envoi_serie.Destinataire(p.id, f"{p.prenom} {p.nom}", p.email),
+                sujet=sujet, corps=corps,
+            ))
+        return envoi_serie.Preparation(expedition=envoi_serie.expedition_de(copro), courriels=courriels,
+                                       contexte={"sans_email": sans_email, "copro_id": copro.id})
+
+    def enregistrer(session, preparation, envois):
+        erreurs = [f"{e.courriel.destinataire.nom}: {e.message}" for e in envois if e.statut == "erreur"]
+        envoye = len(envois) - len(erreurs)
+        sans_email = preparation.contexte["sans_email"]
+        audit.enregistrer(session, "situation_fonds", user=acteur, copro_id=preparation.contexte["copro_id"],
+                          detail=f"{envoye} envoi(s), {sans_email} sans email", request=request)
+        return InvitationsResult(envoyes=envoye, sans_email=sans_email, erreurs=erreurs)
+
+    return envoi_serie.envoyer_en_serie(db, charger, enregistrer, envoyer_email)
 
 
 def _csv(data: list[list], headers: list[str]) -> StreamingResponse:

@@ -1,3 +1,7 @@
+## 2026.11.074 — 2026-11-30
+
+- Envois d'e-mails : les envois en série (convocations et rappels automatiques, PV, relances manuelles, situation du fonds de travaux, messages groupés, invitations et relances du sondage de dates) ne tiennent plus de connexion à la base pendant les envois SMTP — destinataires, textes et pièces jointes sont lus dans une transaction courte, les envois partent hors session en ne manipulant que des données simples, puis invitations, historique, journal d'audit et dates d'envoi sont enregistrés dans une session courte (issue #125).
+
 ## 2026.11.073 — 2026-11-30
 
 - Réglages → E-mails : l'e-mail de test SMTP part vers un destinataire choisi — par défaut l'adresse du compte connecté — et non plus vers l'adresse expéditeur, qui peut être fictive (`noreply@…`) ; un champ « Envoyer le test à » permet de la changer, une adresse invalide ou absente est refusée (422) avec un message explicite, et le message de confirmation indique l'adresse destinataire.

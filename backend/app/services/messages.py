@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from types import SimpleNamespace
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -20,7 +21,7 @@ from app.models.cle import CleLot, CleRepartition
 from app.models.lot import Lot
 from app.models.message import Message
 from app.models.user import User
-from app.services import presences
+from app.services import envoi_serie, presences
 
 MAX_SUJET = 200
 MAX_CORPS = 10000
@@ -88,33 +89,52 @@ def apercu(db: Session, copro, data) -> dict:
                         if exemple else None)}
 
 
-def envoyer(db: Session, copro, data, user, request) -> Message:
-    from app.services.emailer import EmailError, config_smtp, envoyer_email
+def envoyer(db: Session, copro, data, user, request) -> SimpleNamespace:
+    """Envoie le message à chaque destinataire, hors session pendant le SMTP (issue #125).
+
+    Retour : identifiant et compteurs de l'envoi enregistré (données simples, pas l'objet ORM).
+    """
+    from app.services.emailer import config_smtp, envoyer_email
     sujet, corps = _controler(data.sujet, data.corps)
     if config_smtp(copro) is None:
         raise HTTPException(422, "Aucun serveur d'envoi : renseignez-le dans Réglages → Envoi des e-mails.")
-    choisis, cle_nom = destinataires(db, copro, data.cible, data.cle_id, data.ids)
-    avec = [u for u in choisis if (u.email or "").strip()]
-    if not avec:
-        raise HTTPException(422, "Aucun destinataire n'a d'adresse e-mail.")
-    if len(avec) > MAX_DESTINATAIRES:
-        raise HTTPException(422, f"{MAX_DESTINATAIRES} destinataires au plus par message.")
-    envoyes, erreurs = 0, []
-    for u in avec:
-        lots = _lots(db, copro.id, u)
-        try:
-            envoyer_email(copro, u.email.strip(), personnaliser(sujet, u, lots), personnaliser(corps, u, lots) + pied(copro))
-            envoyes += 1
-        except EmailError as e:
-            erreurs.append(f"{presences.nom(u)} : {e}")
-    m = Message(copropriete_id=copro.id, auteur_id=user.id, envoye_le=datetime.now(), sujet=sujet, corps=corps,
-                cible=data.cible, cle_nom=cle_nom, destinataires="; ".join(presences.nom(u) for u in avec),
-                nb_envoyes=envoyes, erreurs="\n".join(erreurs))
-    db.add(m)
-    db.flush()
-    audit.enregistrer(db, "message_groupe", user=user, copro_id=copro.id, request=request,
-                      detail=f"« {sujet} » : {envoyes} envoyé(s)" + (f", {len(erreurs)} échec(s)" if erreurs else ""))
-    return m
+    acteur = envoi_serie.acteur_de(user)
+
+    def charger(session):
+        choisis, cle_nom = destinataires(session, copro, data.cible, data.cle_id, data.ids)
+        avec = [u for u in choisis if (u.email or "").strip()]
+        if not avec:
+            raise HTTPException(422, "Aucun destinataire n'a d'adresse e-mail.")
+        if len(avec) > MAX_DESTINATAIRES:
+            raise HTTPException(422, f"{MAX_DESTINATAIRES} destinataires au plus par message.")
+        courriels = []
+        for u in avec:
+            lots = _lots(session, copro.id, u)
+            courriels.append(envoi_serie.Courriel(
+                destinataire=envoi_serie.Destinataire(u.id, presences.nom(u), u.email.strip()),
+                sujet=personnaliser(sujet, u, lots), corps=personnaliser(corps, u, lots) + pied(copro),
+            ))
+        return envoi_serie.Preparation(
+            expedition=envoi_serie.expedition_de(copro), courriels=courriels,
+            contexte={"copro_id": copro.id, "auteur_id": user.id, "sujet": sujet, "corps": corps,
+                      "cible": data.cible, "cle_nom": cle_nom,
+                      "destinataires": "; ".join(presences.nom(u) for u in avec)},
+        )
+
+    def enregistrer(session, preparation, envois):
+        erreurs = [f"{e.courriel.destinataire.nom} : {e.message}" for e in envois if e.statut == "erreur"]
+        envoyes = len(envois) - len(erreurs)
+        c = preparation.contexte
+        m = Message(copropriete_id=c["copro_id"], auteur_id=c["auteur_id"], envoye_le=datetime.now(),
+                    sujet=c["sujet"], corps=c["corps"], cible=c["cible"], cle_nom=c["cle_nom"],
+                    destinataires=c["destinataires"], nb_envoyes=envoyes, erreurs="\n".join(erreurs))
+        session.add(m)
+        session.flush()
+        audit.enregistrer(session, "message_groupe", user=acteur, copro_id=c["copro_id"], request=request,
+                          detail=f"« {c['sujet']} » : {envoyes} envoyé(s)" + (f", {len(erreurs)} échec(s)" if erreurs else ""))
+        return SimpleNamespace(id=m.id, nb_envoyes=envoyes, erreurs=erreurs)
+
+    return envoi_serie.envoyer_en_serie(db, charger, enregistrer, envoyer_email)
 
 
 def historique(db: Session, copro) -> list[dict]:
