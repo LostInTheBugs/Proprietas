@@ -372,6 +372,14 @@ export interface InvitationsResult {
   erreurs: string[];
 }
 
+export interface SondageEmails {
+  destinataires: number;
+  sans_email: string[];
+  relance_cibles: number;
+  dernier_envoi: string | null;
+  derniere_relance: string | null;
+}
+
 export interface RelanceLot {
   lot_id: number;
   lot_numero: string;

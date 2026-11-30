@@ -906,6 +906,15 @@ class SondageOut(BaseModel):
     propositions: List[SondagePropositionOut] = []
 
 
+class SondageEmailsOut(BaseModel):
+    """Aperçu des e-mails du sondage : destinataires, sans adresse, cibles de la relance, derniers envois."""
+    destinataires: int = 0
+    sans_email: List[str] = []
+    relance_cibles: int = 0
+    dernier_envoi: Optional[datetime] = None
+    derniere_relance: Optional[datetime] = None
+
+
 class IntervalleIn(BaseModel):
     debut: str
     fin: str

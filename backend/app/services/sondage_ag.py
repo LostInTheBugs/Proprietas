@@ -22,7 +22,9 @@ from sqlalchemy.orm import Session
 from app.core import audit
 from app.models.ag import AG, AgSondage, AgSondageDisponibilite, AgSondageProposition
 from app.models.lot import Lot
-from app.schemas import IntervalleOut, SondageDebutOut, SondageOut, SondagePropositionOut
+from app.schemas import (IntervalleOut, InvitationsResult, SondageDebutOut, SondageEmailsOut, SondageOut,
+                         SondagePropositionOut)
+from app.services import emailer, presences
 
 DUREE_PLAGE = "La plage doit être au moins aussi longue que la durée estimée de l'AG."
 
@@ -304,3 +306,114 @@ def etat(db: Session, ag: AG, user) -> SondageOut:
     return SondageOut(id=sondage.id, ag_id=ag.id, date_limite=sondage.date_limite, statut=sondage.statut,
                       duree_minutes=sondage.duree_minutes, debut_retenu=sondage.debut_retenu,
                       propositions=propositions)
+
+
+# ---------- E-mails du sondage (tâche 115) ----------
+def exiger_envoi_autorise(sondage: AgSondage, maintenant: datetime | None = None) -> None:
+    """Refuse invitation et relance d'un sondage clos ou dont la date limite est passée (409)."""
+    if sondage.statut != "ouvert":
+        raise HTTPException(409, "Le sondage est clos : aucun e-mail ne peut plus être envoyé.")
+    if (maintenant or datetime.now()) >= sondage.date_limite:
+        raise HTTPException(409, "La date limite du sondage est passée : aucun e-mail ne peut plus être envoyé.")
+
+
+def _ont_repondu(db: Session, sondage: AgSondage) -> set[int]:
+    """Personnes ayant au moins une disponibilité saisie pour ce sondage."""
+    lignes = (db.query(AgSondageDisponibilite.personne_id)
+              .join(AgSondageProposition, AgSondageDisponibilite.proposition_id == AgSondageProposition.id)
+              .filter(AgSondageProposition.sondage_id == sondage.id).distinct().all())
+    return {ligne[0] for ligne in lignes}
+
+
+def destinataires(db: Session, ag: AG, relance: bool = False) -> tuple[list, list[str]]:
+    """(copropriétaires avec adresse e-mail, noms de ceux qui n'en ont pas).
+
+    `relance=True` : seulement ceux sans aucune disponibilité saisie.
+    """
+    sondage = _sondage(ag)
+    personnes = presences.coproprietaires(db, ag.copropriete_id)
+    if relance:
+        repondu = _ont_repondu(db, sondage)
+        personnes = [u for u in personnes if u.id not in repondu]
+    avec = [u for u in personnes if (u.email or "").strip()]
+    sans = [presences.nom(u) for u in personnes if not (u.email or "").strip()]
+    return avec, sans
+
+
+def apercu_emails(db: Session, ag: AG) -> SondageEmailsOut:
+    """Ce que le syndic voit avant l'envoi : destinataires, sans adresse, cibles de la relance, derniers envois."""
+    sondage = _sondage(ag)
+    avec, sans = destinataires(db, ag, relance=False)
+    avec_relance, _ = destinataires(db, ag, relance=True)
+    return SondageEmailsOut(destinataires=len(avec), sans_email=sans,
+                            relance_cibles=len(avec_relance),
+                            dernier_envoi=sondage.invitation_envoyee_le,
+                            derniere_relance=sondage.relance_envoyee_le)
+
+
+def _envoyer_a(db: Session, ag: AG, copro, personnes, sujet: str, corps: str, action: str,
+               user=None, request=None) -> tuple[int, list[str]]:
+    """Envoie le même e-mail à chaque personne (adresse vérifiée par l'appelant) et trace chaque envoi."""
+    envoyes, erreurs = 0, []
+    for p in personnes:
+        adresse = (p.email or "").strip()
+        try:
+            emailer.envoyer_email(copro, adresse, sujet, corps)
+        except emailer.EmailError as e:
+            erreurs.append(f"{presences.nom(p)}: {e}")
+            audit.enregistrer(db, f"{action}_echec", user=user, copro_id=ag.copropriete_id, request=request,
+                              detail=f"AG du {libelle_date(ag)} : {presences.nom(p)} <{adresse}> — {e}")
+        else:
+            envoyes += 1
+            audit.enregistrer(db, action, user=user, copro_id=ag.copropriete_id, request=request,
+                              detail=f"AG du {libelle_date(ag)} : {presences.nom(p)} <{adresse}>")
+    return envoyes, erreurs
+
+
+def envoyer_invitation(db: Session, ag: AG, copro, syndic_nom: str, user=None, request=None) -> InvitationsResult:
+    """Invite par e-mail chaque copropriétaire ayant une adresse à donner ses disponibilités."""
+    sondage = _sondage(ag)
+    maintenant = datetime.now()
+    exiger_envoi_autorise(sondage, maintenant)
+    avec, sans = destinataires(db, ag, relance=False)
+    envoyes, erreurs = _envoyer_a(db, ag, copro, avec, emailer.sondage_invitation_sujet(copro, ag),
+                                  emailer.sondage_invitation_texte(copro, ag, syndic_nom),
+                                  "sondage_invitation_envoyee", user=user, request=request)
+    if envoyes:
+        sondage.invitation_envoyee_le = maintenant
+    db.commit()
+    return InvitationsResult(envoyes=envoyes, sans_email=len(sans), erreurs=erreurs)
+
+
+def envoyer_relance(db: Session, ag: AG, copro, syndic_nom: str, user=None, request=None) -> InvitationsResult:
+    """Relance par e-mail les copropriétaires sans aucune disponibilité saisie."""
+    sondage = _sondage(ag)
+    maintenant = datetime.now()
+    exiger_envoi_autorise(sondage, maintenant)
+    avec, sans = destinataires(db, ag, relance=True)
+    envoyes, erreurs = _envoyer_a(db, ag, copro, avec, emailer.sondage_invitation_sujet(copro, ag, relance=True),
+                                  emailer.sondage_invitation_texte(copro, ag, syndic_nom, relance=True),
+                                  "sondage_relance_envoyee", user=user, request=request)
+    if envoyes:
+        sondage.relance_envoyee_le = maintenant
+    db.commit()
+    return InvitationsResult(envoyes=envoyes, sans_email=len(sans), erreurs=erreurs)
+
+
+def meilleur_debut(db: Session, ag: AG) -> SondageDebutOut | None:
+    """Meilleur début toutes propositions confondues (personnes, tantièmes, puis le plus tôt).
+
+    None si aucune disponibilité n'est saisie : aucun début ne se dégage.
+    """
+    sondage = _sondage(ag)
+    tantiemes: dict[int, int] = {}
+    for lot in db.query(Lot).filter(Lot.copropriete_id == ag.copropriete_id).all():
+        if lot.proprietaire_id:
+            tantiemes[lot.proprietaire_id] = tantiemes.get(lot.proprietaire_id, 0) + (lot.tantiemes or 0)
+    candidats = []
+    for p in sondage.propositions:
+        candidats.extend(d for d in debuts_possibles(p, sondage.duree_minutes, tantiemes) if d.nb_disponibles)
+    if not candidats:
+        return None
+    candidats.sort(key=lambda d: (-d.nb_disponibles, -d.tantiemes_disponibles, d.debut))
+    return candidats[0]

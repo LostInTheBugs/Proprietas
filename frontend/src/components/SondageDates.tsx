@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
-import type { AG, Sondage, SondageProposition } from "../types";
+import type { AG, InvitationsResult, Sondage, SondageEmails, SondageProposition } from "../types";
 import { fmtDate, fmtDateTime } from "../types";
 import { Badge, Button } from "./ui";
 
@@ -29,6 +29,10 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
   const [duree, setDuree] = useState("60");
   const [busyDuree, setBusyDuree] = useState(false);
   const [tousLesDebuts, setTousLesDebuts] = useState<Record<number, boolean>>({});
+  const [emails, setEmails] = useState<SondageEmails | null>(null);
+  const [envoiSondage, setEnvoiSondage] = useState<InvitationsResult | null>(null);
+  const [busyInviter, setBusyInviter] = useState(false);
+  const [busyRelance, setBusyRelance] = useState(false);
 
   const load = useCallback(async () => {
     if (!ag.sondage) { setSondage(null); return; }
@@ -42,7 +46,8 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
     setDispos(Object.fromEntries(s.propositions.map((p) => [
       p.id, p.mes_intervalles.map((i) => ({ debut: hm(i.debut), fin: hm(i.fin) })),
     ])));
-  }, [agId, ag.sondage]);
+    setEmails(isSyndic ? await api.get<SondageEmails>(`/ag/${agId}/sondage/emails`) : null);
+  }, [agId, ag.sondage, isSyndic]);
   useEffect(() => { load().catch(() => {}); }, [load]);
 
   if (!ag.sondage || !sondage) return null;
@@ -113,6 +118,36 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
       onError(e instanceof Error ? e.message : "Erreur"); // 409 / 422 du serveur, tels quels
     } finally {
       setBusyDuree(false);
+    }
+  }
+
+  async function inviterSondage() {
+    if (!confirm(`Envoyer l'invitation à ${emails?.destinataires ?? 0} copropriétaire(s) ?`)) return;
+    setBusyInviter(true);
+    setEnvoiSondage(null);
+    try {
+      const res = await api.post<InvitationsResult>(`/ag/${agId}/sondage/inviter`);
+      setEnvoiSondage(res);
+      setEmails(await api.get<SondageEmails>(`/ag/${agId}/sondage/emails`));
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Erreur"); // 409 du serveur, tel quel
+    } finally {
+      setBusyInviter(false);
+    }
+  }
+
+  async function relancerSondage() {
+    if (!confirm(`Relancer les ${emails?.relance_cibles ?? 0} copropriétaire(s) sans disponibilité saisie ?`)) return;
+    setBusyRelance(true);
+    setEnvoiSondage(null);
+    try {
+      const res = await api.post<InvitationsResult>(`/ag/${agId}/sondage/relancer`);
+      setEnvoiSondage(res);
+      setEmails(await api.get<SondageEmails>(`/ag/${agId}/sondage/emails`));
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Erreur"); // 409 du serveur, tel quel
+    } finally {
+      setBusyRelance(false);
     }
   }
 
@@ -231,6 +266,49 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
                 Annuler
               </Button>
             </form>
+          )}
+        </div>
+      )}
+
+      {isSyndic && emails && (
+        <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+          <p className="text-sm font-semibold text-slate-700">✉️ Invitations au sondage</p>
+          <p className="text-xs text-slate-600">
+            <b>{emails.destinataires}</b> copropriétaire(s) ont une adresse e-mail et recevront les plages, la durée
+            estimée ({sondage.duree_minutes} min), la date limite et le lien vers l'AG.
+            {emails.sans_email.length > 0 && (
+              <> Sans adresse e-mail : <b>{emails.sans_email.join(", ")}</b>.</>
+            )}
+          </p>
+          <p className="text-xs text-slate-500">
+            Dernier envoi : <b>{emails.dernier_envoi ? fmtDateTime(emails.dernier_envoi) : "aucun"}</b>
+            {" · "}
+            Dernière relance : <b>{emails.derniere_relance ? fmtDateTime(emails.derniere_relance) : "aucune"}</b>
+          </p>
+          {!verrouille ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" className="px-2.5 py-1.5 text-xs"
+                disabled={busyInviter || emails.destinataires === 0} onClick={inviterSondage}>
+                {busyInviter ? "Envoi…" : "Inviter par email"}
+              </Button>
+              <Button variant="secondary" className="px-2.5 py-1.5 text-xs"
+                disabled={busyRelance || emails.relance_cibles === 0} onClick={relancerSondage}>
+                {busyRelance ? "Envoi…" : `Relancer ceux qui n'ont pas répondu (${emails.relance_cibles})`}
+              </Button>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">
+              Sondage clos ou date limite passée : l'invitation et la relance ne partent plus.
+            </p>
+          )}
+          {envoiSondage && (
+            <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
+              {envoiSondage.envoyes} email(s) envoyé(s)
+              {envoiSondage.sans_email > 0 && ` · ${envoiSondage.sans_email} copropriétaire(s) sans adresse email`}
+              {envoiSondage.erreurs.length > 0 && (
+                <span className="block text-red-700">Échecs : {envoiSondage.erreurs.join(" · ")}</span>
+              )}
+            </p>
           )}
         </div>
       )}

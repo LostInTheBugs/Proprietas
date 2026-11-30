@@ -28,7 +28,7 @@ from app.schemas import (
     MaReponseOut, PersonneCourteOut, PresenceIn, PresencesOut, ReponseAgIn,
     AGIn, AGUpdateIn, AGOut, ResolutionIn, ResolutionOut, VoteIn, VoteOut, ResolutionResult,
     PropositionIn, SondageOut, SondageResumeOut, DisposIn, ValidationDebutIn, DureeIn,
-    InvitationOut, InvitationsResult,
+    SondageEmailsOut, InvitationOut, InvitationsResult,
 )
 
 router = APIRouter(prefix="/api", tags=["ag"])
@@ -509,6 +509,32 @@ def valider_sondage(ag_id: int, data: ValidationDebutIn, request: Request, db: S
     db.commit()
     db.refresh(ag)
     return _ag_out(db, ag)
+
+
+@router.get("/ag/{ag_id}/sondage/emails", response_model=SondageEmailsOut)
+def apercu_emails_sondage(ag_id: int, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+    """Avant l'envoi : destinataires, copropriétaires sans adresse, cibles de la relance, derniers envois."""
+    ag = get_owned(db, AG, ag_id, get_or_create_copro(db, user), label="AG")
+    return sondage_ag.apercu_emails(db, ag)
+
+
+@router.post("/ag/{ag_id}/sondage/inviter", response_model=InvitationsResult)
+def inviter_sondage(ag_id: int, request: Request, db: Session = Depends(get_db),
+                    user: User = Depends(require_syndic)):
+    """Invite par e-mail les copropriétaires ayant une adresse à donner leurs disponibilités (409 si clos ou
+    date limite passée)."""
+    copro = get_or_create_copro(db, user)
+    ag = get_owned(db, AG, ag_id, copro, label="AG")
+    return sondage_ag.envoyer_invitation(db, ag, copro, user.nom or "Le syndic", user=user, request=request)
+
+
+@router.post("/ag/{ag_id}/sondage/relancer", response_model=InvitationsResult)
+def relancer_sondage(ag_id: int, request: Request, db: Session = Depends(get_db),
+                     user: User = Depends(require_syndic)):
+    """Relance par e-mail les copropriétaires sans aucune disponibilité saisie (409 si clos ou date limite passée)."""
+    copro = get_or_create_copro(db, user)
+    ag = get_owned(db, AG, ag_id, copro, label="AG")
+    return sondage_ag.envoyer_relance(db, ag, copro, user.nom or "Le syndic", user=user, request=request)
 
 
 @router.post("/ag/{ag_id}/sondage/propositions", response_model=SondageOut)

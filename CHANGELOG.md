@@ -1,3 +1,9 @@
+## 2026.11.072 — 2026-11-30
+
+- Assemblées générales : le syndic invite par e-mail les copropriétaires au sondage de dates (plages proposées, durée estimée, date limite, lien vers l'AG), relance ceux qui n'ont pas répondu et voit avant l'envoi les destinataires et les adresses manquantes, puis les envois et les échecs ; chaque envoi est inscrit au journal d'audit.
+- Sondage de dates : après la date limite, un rappel unique est envoyé au syndic (meilleur début calculé, lien vers l'AG), branché sur le planificateur des rappels ; l'invitation et la relance sont refusées (409) si le sondage est clos ou la date limite passée.
+- Migration : trois colonnes de suivi sur `ag_sondages` (dernier envoi de l'invitation, dernière relance, rappel au syndic).
+
 ## 2026.11.071 — 2026-11-30
 
 - Assemblées générales : créer une AG annuelle en sondage de dates n'affiche plus « La date de l'AG n'est pas fixée » — les résolutions types pré-cochées sont ajoutées à la suite du POST /api/ag, calculées sur le premier jour proposé au sondage (le formulaire affiche le même modèle) ; l'AG reste en « projet », sans date.

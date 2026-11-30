@@ -253,3 +253,87 @@ def convocation_texte(copro, ag, resolutions, syndic_nom: str, lien_confirmation
 
 def _article(label: str) -> str:
     return "l'" + label if label.startswith("A") else "la " + label
+
+
+def _date_heure_fr(d) -> str:
+    """« mardi 12 janvier 2027 à 17:30 » (date et heure, indépendant de la locale)."""
+    return f"{_date_fr(d.date())} à {d.strftime('%H:%M')}"
+
+
+def _type_ag_label(ag) -> str:
+    return {
+        "annuelle": "l'assemblée générale annuelle",
+        "extraordinaire": "l'assemblée générale extraordinaire",
+        "consultation_ecrite": "la consultation écrite",
+    }.get(ag.type_ag, "l'assemblée générale")
+
+
+def sondage_invitation_sujet(copro, ag, relance: bool = False) -> str:
+    return (f"{'Relance — ' if relance else ''}Sondage de dates — {copro.nom} : vos disponibilités")
+
+
+def sondage_invitation_texte(copro, ag, syndic_nom: str, relance: bool = False) -> str:
+    """Corps de l'e-mail invitant un copropriétaire à donner ses disponibilités (texte brut)."""
+    sondage = ag.sondage
+    lignes = ["Bonjour,"]
+    if relance:
+        lignes += ["", "Relance : nous n'avons pas encore reçu vos disponibilités pour ce sondage."]
+    lignes += [
+        "",
+        f"Le syndic de la copropriété {copro.nom} organise un sondage de dates pour {_type_ag_label(ag)}.",
+        "",
+        "Plages proposées :",
+    ]
+    for p in sorted(sondage.propositions, key=lambda x: (x.date, x.heure_debut, x.ordre or 0)):
+        lignes.append(f"  • {_date_fr(p.date)}, {p.heure_debut}–{p.heure_fin}")
+    lignes += [
+        "",
+        f"Durée estimée de l'assemblée : {sondage.duree_minutes} minutes.",
+        f"Date limite pour répondre : {_date_heure_fr(sondage.date_limite)}.",
+    ]
+    url = adresse_publique(copro).rstrip("/")
+    if url:
+        lignes += ["", "Indiquez vos disponibilités :", f"{url}/ag"]
+    else:
+        lignes += ["", "Indiquez vos disponibilités depuis votre compte Proprietas."]
+    lignes += [
+        "",
+        "Ce message est une information sur l'organisation de l'assemblée ; il ne vaut pas convocation.",
+        "",
+        "Cordialement,",
+        syndic_nom or "Le syndic",
+        f"Syndic bénévole — {copro.nom}",
+    ]
+    return "\n".join(lignes)
+
+
+def rappel_sondage_syndic_sujet(copro, ag) -> str:
+    return f"Rappel — Sondage de dates : choisissez le début — {copro.nom}"
+
+
+def rappel_sondage_syndic_texte(copro, ag, syndic_prenom: str, meilleur=None) -> str:
+    """Corps du rappel automatique au syndic après la date limite (sondage encore ouvert).
+
+    `meilleur` : début calculé (debut, fin, nb_disponibles, tantiemes_disponibles), ou None si personne
+    n'a saisi de disponibilité.
+    """
+    sondage = ag.sondage
+    lignes = [f"Bonjour {syndic_prenom}," if syndic_prenom else "Bonjour,", "",
+              f"La date limite du sondage de dates de la copropriété « {copro.nom} » est passée "
+              f"({_date_heure_fr(sondage.date_limite)}).",
+              "Le sondage est encore ouvert : il reste à choisir le début de l'assemblée."]
+    if meilleur is not None:
+        lignes += ["", f"Meilleur début calculé : {_date_fr(meilleur.debut.date())} "
+                       f"à {meilleur.debut:%H:%M}–{meilleur.fin:%H:%M} "
+                       f"({meilleur.nb_disponibles} personne(s) disponible(s), "
+                       f"{meilleur.tantiemes_disponibles} ‰)."]
+    else:
+        lignes += ["", "Aucune disponibilité n'a encore été saisie : choisissez un début parmi les plages "
+                       "proposées."]
+    url = adresse_publique(copro).rstrip("/")
+    if url:
+        lignes += ["", "Choisir le début :", f"{url}/ag"]
+    else:
+        lignes += ["", "Choisissez le début depuis Proprietas (Assemblées générales)."]
+    lignes += ["", "Cordialement,", "Proprietas"]
+    return "\n".join(lignes)

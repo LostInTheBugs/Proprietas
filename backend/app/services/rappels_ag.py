@@ -9,10 +9,12 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.models.ag import AG
+from app.core import audit
+from app.models.ag import AG, AgSondage
 from app.models.copropriete import Copropriete
 from app.models.user import User
 from app.routes.ag import envoyer_convocations
+from app.services import emailer, sondage_ag
 
 
 def run_rappels_ag(db: Session, maintenant: datetime | None = None) -> dict:
@@ -42,4 +44,48 @@ def run_rappels_ag(db: Session, maintenant: datetime | None = None) -> dict:
         stats["convocations"] += res.envoyes
         stats["sans_email"] += res.sans_email
         stats["erreurs"].extend(res.erreurs)
+    return stats
+
+
+def run_rappels_sondage(db: Session, maintenant: datetime | None = None) -> dict:
+    """Rappel automatique au syndic quand la date limite d'un sondage est passée et qu'il est encore ouvert.
+
+    Un seul envoi par sondage (anti-doublon via ag_sondages.rappel_syndic_envoye_le). L'e-mail rappelle de
+    choisir le début, avec le meilleur début calculé et un lien vers l'AG.
+
+    Retour : {"sondages": n, "envoyes": n, "sans_email": n, "erreurs": [...]}
+    """
+    maintenant = maintenant or datetime.now()
+    stats = {"sondages": 0, "envoyes": 0, "sans_email": 0, "erreurs": []}
+    sondages = (db.query(AgSondage)
+                .filter(AgSondage.statut == "ouvert", AgSondage.date_limite <= maintenant,
+                        AgSondage.rappel_syndic_envoye_le.is_(None))
+                .all())
+    for sondage in sondages:
+        ag = db.get(AG, sondage.ag_id)
+        copro = db.get(Copropriete, ag.copropriete_id) if ag is not None else None
+        if ag is None or copro is None:
+            continue
+        syndic = db.query(User).filter(User.copropriete_id == copro.id, User.role == "syndic").first()
+        if syndic is None or not (syndic.email or "").strip():
+            stats["sans_email"] += 1
+            continue
+        meilleur = sondage_ag.meilleur_debut(db, ag)
+        try:
+            emailer.envoyer_email(
+                copro, syndic.email,
+                emailer.rappel_sondage_syndic_sujet(copro, ag),
+                emailer.rappel_sondage_syndic_texte(copro, ag, syndic.prenom or "", meilleur),
+            )
+        except emailer.EmailError as e:
+            stats["erreurs"].append(f"{copro.nom}: {e}")
+            continue
+        sondage.rappel_syndic_envoye_le = maintenant
+        detail = (f"Sondage du {sondage.date_limite:%d/%m/%Y %H:%M} : "
+                  f"meilleur début {meilleur.debut:%d/%m/%Y %H:%M}" if meilleur is not None
+                  else f"Sondage du {sondage.date_limite:%d/%m/%Y %H:%M} : aucune disponibilité")
+        audit.enregistrer(db, "sondage_rappel_syndic_envoye", copro_id=copro.id, detail=detail)
+        stats["sondages"] += 1
+        stats["envoyes"] += 1
+    db.commit()
     return stats
