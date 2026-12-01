@@ -286,6 +286,7 @@ export default function Dashboard() {
           {recap.lots.length === 0 ? (
             <Empty text="Aucun lot — créez les lots dans l'onglet Lots & occupants." />
           ) : (
+            <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -334,6 +335,7 @@ export default function Dashboard() {
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </Card>
 
