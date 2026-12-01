@@ -5,9 +5,11 @@ import { useCles } from "../../components/Cles";
 import { BoutonVoteEnLigne } from "../../components/VoteEnDirect";
 import { NATURES } from "./etapes";
 
-export default function ResolutionCard({ r, lots, total, majorites, isSyndic, seance, aUnSecondVote, onEdit, onChanged, onError }: {
+export default function ResolutionCard({ r, lots, total, majorites, isSyndic, seance, aUnSecondVote, lecture = false, onEdit, onChanged, onError }: {
   r: Resolution; lots: Lot[]; total: number; majorites: Record<string, Majorite>;
-  isSyndic: boolean; seance: boolean; aUnSecondVote: boolean; onEdit: () => void; onChanged: () => void; onError: (e: string) => void;
+  isSyndic: boolean; seance: boolean; aUnSecondVote: boolean;
+  lecture?: boolean;   // Historique : lecture seule, aucun bouton ni case « amendée », détail des votes
+  onEdit: () => void; onChanged: () => void; onError: (e: string) => void;
 }) {
   async function supprimer() {
     if (!confirm(`Supprimer la résolution n° ${r.numero} « ${r.libelle} » et ses votes ?`)) return;
@@ -67,17 +69,17 @@ export default function ResolutionCard({ r, lots, total, majorites, isSyndic, se
           {r.second_vote_de_id !== null && <Badge color="indigo">Second vote</Badge>}
           {r.amendee && <Badge color="amber">Amendée en séance</Badge>}
           {r.vote_en_ligne === "ouvert" && <Badge color="indigo">Vote en ligne ouvert</Badge>}
-          {isSyndic && seance && (
+          {!lecture && isSyndic && seance && (
             <BoutonVoteEnLigne resolutionId={r.id} etat={r.vote_en_ligne ?? ""} onChanged={onChanged} onError={onError} />
           )}
           {r.cle_id != null && <Badge color="indigo">Clé : {r.cle_nom || cle?.nom || "?"}</Badge>}
           {r.statut === "a_voter" && <Badge color="amber">À voter</Badge>}
           {r.statut === "adoptee" && <Badge color="green">Adoptée</Badge>}
           {r.statut === "rejetee" && <Badge color="red">Rejetée</Badge>}
-          {isSyndic && r.second_vote_de_id === null && (
+          {!lecture && isSyndic && r.second_vote_de_id === null && (
             <Button variant="ghost" className="px-2 py-1 text-xs" onClick={onEdit}>Modifier</Button>
           )}
-          {isSyndic && (
+          {!lecture && isSyndic && (
             <Button variant="ghost" className="px-2 py-1 text-xs text-red-600" onClick={supprimer}>Supprimer</Button>
           )}
         </div>
@@ -110,7 +112,7 @@ export default function ResolutionCard({ r, lots, total, majorites, isSyndic, se
           <p className={`mt-1.5 text-xs ${res.regime_deux || res.reduction_art22 !== null ? "font-medium text-indigo-600" : "text-slate-500"}`}>
             ℹ {res.detail}
           </p>
-          {isSyndic && res.second_vote_possible && !aUnSecondVote && (
+          {!lecture && isSyndic && res.second_vote_possible && !aUnSecondVote && (
             <Button variant="secondary" className="mt-2 px-2.5 py-1.5 text-xs" onClick={secondVote}>
               Procéder au second vote ({res.second_vote_possible === "art24" ? "art. 24" : "art. 25"})
             </Button>
@@ -118,13 +120,14 @@ export default function ResolutionCard({ r, lots, total, majorites, isSyndic, se
         </div>
       )}
 
-      {isSyndic && r.second_vote_de_id === null && (
+      {lecture && <DetailVotes r={r} lots={lots} base={base} />}
+      {!lecture && isSyndic && r.second_vote_de_id === null && (
         <label className="mt-2 flex items-center gap-2 text-xs text-slate-600">
           <input type="checkbox" checked={!!r.amendee} onChange={(e) => amender(e.target.checked)} />
           Amendée en séance (les votes « pour » par correspondance comptent comme défaillants, art. 17-1 A)
         </label>
       )}
-      {isSyndic && (
+      {!lecture && isSyndic && (
         <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
           {votants.map((lot) => {
             const v = r.votes.find((x) => x.lot_id === lot.id);
@@ -158,6 +161,64 @@ export default function ResolutionCard({ r, lots, total, majorites, isSyndic, se
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+const LIBELLE_VOIX: Record<string, string> = { pour: "Pour", contre: "Contre", abstention: "Abstention" };
+
+/**
+ * Détail des votes d'une résolution terminée, en lecture seule : un vote par lot (numéro et
+ * tantièmes), tel que l'API le renvoie (`votes[].lot_id` + `lot_id.voix`). Aucune donnée
+ * supplémentaire n'est demandée au serveur ; les lots viennent de `GET /api/lots`, déjà public
+ * aux membres de la copropriété. Un lot sans vote n'a pas de ligne : le total non exprimé est
+ * calculé sur la base de référence du moteur (`resultat.total`).
+ */
+function DetailVotes({ r, lots, base }: { r: Resolution; lots: Lot[]; base: number }) {
+  const parLot = new Map(lots.map((l) => [l.id, l]));
+  const lignes = [...r.votes].sort((a, b) => {
+    const na = parLot.get(a.lot_id)?.numero ?? "";
+    const nb = parLot.get(b.lot_id)?.numero ?? "";
+    return na.localeCompare(nb, "fr", { numeric: true });
+  });
+  const exprimes = r.resultat ? r.resultat.pour + r.resultat.contre + r.resultat.abstention : 0;
+  const nonExprimes = Math.max(0, base - exprimes);
+  return (
+    <div className="mt-3 rounded-lg bg-slate-50 p-2.5">
+      <p className="text-xs font-semibold text-slate-600">Détail des votes par lot (tantièmes en ‰)</p>
+      {lignes.length === 0 ? (
+        <p className="mt-1 text-xs text-slate-500">Aucun vote enregistré pour cette résolution.</p>
+      ) : (
+        <table className="mt-1.5 w-full table-fixed border-collapse text-xs">
+          <thead>
+            <tr className="text-left text-slate-500">
+              <th className="w-2/5 pb-1 font-medium">Lot</th>
+              <th className="w-1/5 pb-1 font-medium">Tantièmes</th>
+              <th className="w-2/5 pb-1 font-medium">Vote</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lignes.map((v) => {
+              const lot = parLot.get(v.lot_id);
+              return (
+                <tr key={v.id} className="border-t border-slate-200">
+                  <td className="py-1 font-medium text-slate-700">Lot {lot?.numero ?? v.lot_id}</td>
+                  <td className="py-1 tabular-nums text-slate-600">{lot ? `${lot.tantiemes} ‰` : "—"}</td>
+                  <td className={`py-1 font-medium ${
+                    v.voix === "pour" ? "text-emerald-700" : v.voix === "contre" ? "text-red-700" : "text-slate-600"
+                  }`}>
+                    {LIBELLE_VOIX[v.voix] ?? v.voix}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      <p className="mt-1.5 text-xs text-slate-500">
+        {lignes.length} lot(s) votant(s)
+        {nonExprimes > 0 && <> · <span className="tabular-nums">{nonExprimes} ‰</span> non exprimés</>}
+      </p>
     </div>
   );
 }

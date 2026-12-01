@@ -1,3 +1,9 @@
+## 2026.12.003 — 2026-12-01
+
+- Historique : dans chaque AG terminée, chaque résolution se déplie pour montrer la majorité requise, le décompte pour/contre/abstention en tantièmes (‰) et le détail des votes par lot (numéro, tantièmes, voix) — en lecture seule, sans bouton de modification, de vote, de second vote ni case « amendée ».
+- Aucune règle de visibilité changée : le détail affiché vient des `votes` que l'API renvoie déjà à tout membre de la copropriété (`lot_id`, `voix`) et de `GET /api/lots` (numéro, tantièmes). Aucun champ ajouté au backend, aucune migration. Le détail est par lot : l'API n'associe pas un vote à un nom de copropriétaire, aucun nom n'est donc affiché à côté d'un vote.
+- Mobile : le tableau des votes tient à 390 px (trois colonnes, chiffres tabulaires, pas de défilement horizontal).
+
 ## 2026.12.002 — 2026-12-01
 
 - Assemblées générales : la page passe en onglets — « À venir » (classement par statut : une AG non terminée y reste même si sa date est passée) et « Historique » (AG terminées, résumé par résolution avec les résultats et le lien du PV, bloc « Syndic et conseil syndical » en bas) ; chaque AG a quatre onglets « Date », « Ordre du jour », « Convocation », « Séance ». L'onglet vit dans le chemin de l'URL (`/ag/5/date`, `/ag/historique`) : partageable, rechargeable, et le bouton Retour revient à l'onglet précédent. `/ag` reste valable et ouvre l'unique AG à venir, ou l'historique quand il n'y en a plus.
