@@ -5,6 +5,8 @@
 - Aucun bloc retiré, aucune règle de visibilité changée : « Rejoindre la réunion » passe en tête de l'onglet Séance (copropriétaire compris) ; la liste des invitations reste dans Convocation avec sa condition d'affichage d'avant — l'onglet Convocation n'apparaît au copropriétaire que si cette liste lui est visible ; « Résolutions types » et « + Résolution » passent dans l'onglet Ordre du jour ; le PV reste accessible dans Séance. Deux états d'affichage nouveaux, sans formulaire : « date retenue » en lecture et « aucune date fixée ».
 - E-mails : les liens vers l'application visent l'onglet utile — Séance pour « répondre en ligne » (Ordre du jour pour une consultation écrite), Date pour l'invitation et la relance du sondage de dates ; adresse publique absente ou AG sans identifiant : repli sur `/ag`, jamais `/ag/None/…`. Tests des liens par type d'AG.
 - Frontend découpé : `pages/Ag.tsx` devient une coquille de routage, les onglets, la carte d'AG, l'historique et les modales vivent dans `pages/ag/`. Aucun changement d'API, aucune migration.
+- Barres d'onglets (page AG et carte d'AG) : plus de barre de défilement verticale ni de flèches ▲▼ à droite sous Windows — la barre défile horizontalement sur mobile avec une barre de défilement masquée, le défilement tactile et à la molette reste actif.
+- Historique : le PV d'une AG terminée est téléchargeable par tout copropriétaire de la copropriété, sans condition d'invitation (décision de Fred) ; l'AG d'une autre copropriété reste introuvable (404) et les conditions du PV d'une AG non terminée sont inchangées.
 
 ## 2026.12.001 — 2026-12-01
 

@@ -11,13 +11,13 @@ export interface OngletAg {
  * (Date / Ordre du jour / Convocation / Séance).
  *
  * Des `<Link>` et non un `navigate()` programmatique : le bouton Retour doit revenir à l'onglet
- * précédent. Sur mobile la barre défile horizontalement (`overflow-x-auto`) plutôt que d'élargir
- * la page.
+ * précédent. Sur mobile la barre défile horizontalement (classe `onglets-defilants`, qui masque
+ * la barre de défilement) plutôt que d'élargir la page.
  */
 export function OngletsAg({ onglets, actif, label }: { onglets: OngletAg[]; actif: string; label: string }) {
   if (onglets.length === 0) return null;
   return (
-    <div role="tablist" aria-label={label} className="flex flex-nowrap gap-x-1 overflow-x-auto border-b border-slate-200">
+    <div role="tablist" aria-label={label} className="onglets-defilants flex flex-nowrap gap-x-1 border-b border-slate-200">
       {onglets.map((o) => (
         <Link
           key={o.cle}

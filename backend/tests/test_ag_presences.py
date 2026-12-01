@@ -200,3 +200,44 @@ def test_migration(tmp_path):
     command.downgrade(cfg, "e1f2a3b4c5d6")
     assert "ag_reponses" not in inspect(create_engine(url)).get_table_names()
     command.upgrade(cfg, "head")
+
+
+def _ag_terminee(db, ag_id, statut="terminee"):
+    ag = db.get(AG, ag_id)
+    ag.statut = statut
+    db.commit()
+    return ag
+
+
+def test_pv_d_une_ag_terminee_ouvert_a_tout_coproprietaire_sans_invitation(client, db, copro_a, syndic_a, token_a):
+    """Décision de Fred (121c) : le PV d'une AG terminée s'ouvre à tout copropriétaire de la
+    copropriété, sans condition d'invitation — aucune invitation n'est envoyée ici."""
+    [marie] = _immeuble(db, copro_a, syndic_a, [500])
+    ag_id = _ag(client, token_a, jours=-10)
+    _ag_terminee(db, ag_id)
+    r = client.get(f"/api/ag/{ag_id}/pv", headers=auth(create_access_token(marie.id, copro_a.id)))
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.content.startswith(b"%PDF-")
+
+
+def test_pv_d_une_ag_terminee_refuse_a_un_coproprietaire_d_une_autre_copropriete(
+        client, db, copro_a, copro_b, syndic_a, syndic_b, token_a):
+    _immeuble(db, copro_a, syndic_a, [500])
+    ag_id = _ag(client, token_a, jours=-10)
+    _ag_terminee(db, ag_id)
+    intruse = _make_membre(db, "intruse@exemple.fr", copro_b)
+    r = client.get(f"/api/ag/{ag_id}/pv", headers=auth(create_access_token(intruse.id, copro_b.id)))
+    assert r.status_code == 404
+    assert r.json()["detail"] == "AG introuvable"
+
+
+def test_pv_d_une_ag_non_terminee_inchange_pour_un_coproprietaire(client, db, copro_a, syndic_a, token_a):
+    """Comportement d'avant la 121c conservé : la route du PV ne filtre pas sur le statut de l'AG
+    (AGS non terminée = 200, comme le syndic la télécharge depuis l'onglet Séance)."""
+    [marie] = _immeuble(db, copro_a, syndic_a, [500])
+    ag_id = _ag(client, token_a)
+    assert db.get(AG, ag_id).statut == "projet"
+    r = client.get(f"/api/ag/{ag_id}/pv", headers=auth(create_access_token(marie.id, copro_a.id)))
+    assert r.status_code == 200, r.text
+    assert r.content.startswith(b"%PDF-")

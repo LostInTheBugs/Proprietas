@@ -3,7 +3,7 @@ import { Badge, Card, Empty } from "../../components/ui";
 import { fmtDate } from "../../types";
 import type { AG } from "../../types";
 import { etapeParDefaut, libelleTypeAg } from "./etapes";
-import { LienPvAuto } from "./LienPv";
+import { LienPvHistorique } from "./LienPv";
 
 /**
  * Onglet Historique : les assemblées terminées, une carte par AG — date, type, résultat par
@@ -69,7 +69,7 @@ export default function HistoriqueAg({ ags, isSyndic }: { ags: AG[]; isSyndic: b
                 </ul>
               )}
               <div className="flex flex-wrap items-center gap-2">
-                <LienPvAuto agId={ag.id} isSyndic={isSyndic} />
+                <LienPvHistorique agId={ag.id} />
                 <Link to={`/ag/${ag.id}/${etapeParDefaut(ag, isSyndic)}`} className="text-xs font-medium text-indigo-700 hover:underline">
                   Ouvrir le détail de l'assemblée
                 </Link>

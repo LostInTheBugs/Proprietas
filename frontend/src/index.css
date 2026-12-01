@@ -94,6 +94,17 @@ html.dark {
 .dark .file\:text-indigo-700::file-selector-button { color: #c7d2fe; }
 .dark .hover\:file\:bg-indigo-100:hover::file-selector-button { background-color: rgba(99, 102, 241, 0.28); }
 
+/* Barre d'onglets qui défile horizontalement : la barre de défilement ne s'affiche pas (sous
+   Windows, deux axes défilants font apparaître les flèches ▲▼ à droite des onglets), le
+   défilement tactile, trackpad et molette reste actif. */
+.onglets-defilants {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.onglets-defilants::-webkit-scrollbar { display: none; width: 0; height: 0; }
+
 /* Graphiques SVG (Dashboard) */
 .chart-grid { stroke: #f1f5f9; }
 .dark .chart-grid { stroke: #243044; }
