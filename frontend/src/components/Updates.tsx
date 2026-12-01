@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink } from "react-router";
 import { api } from "../api";
 import { Badge, Button, Card, Input, Modal, Select } from "./ui";
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useNavigate } from "react-router";
 import { api, clearToken } from "../api";
 import { useUser } from "../auth";
 import type { Copro } from "../types";
