@@ -24,6 +24,8 @@ from app.core.version import VERSION
 
 VERSION_RE = re.compile(r"^\d{4}\.\d{2}\.\d{3}(?:-c\d+)?$")
 CHECK_INTERVALS = (0, 3600, 6 * 3600, 12 * 3600, 24 * 3600)   # secondes ; 0 = jamais
+GHCR_TIMEOUT = 5           # secondes : ghcr.io lent ou injoignable ne doit pas bloquer la vérification
+IMAGES_MAX = 3             # quota : on ne vérifie que les 3 premières versions candidates
 # ignorer_auto : version quittée par un retour arrière, que l'application automatique ne remet pas
 # (elle reprend dès qu'une version plus récente sort, ou après une mise à jour manuelle).
 DEFAULT_SETTINGS = {"check_interval_s": 3600, "auto_apply": False, "ignorer_auto": ""}
@@ -135,6 +137,67 @@ def _clean(releases: list) -> list[dict]:
     return sorted(out, key=lambda x: vtuple(x["version"]), reverse=True)
 
 
+# ---------------------------------------------------------------- image GHCR
+def _image_ref() -> str:
+    """Référence de l'image, sans tag : COPRO_UPDATE_IMAGE si définie, sinon déduite du dépôt
+    (même convention que docker-compose.yml : ghcr.io/<propriétaire>/<dépôt> en minuscules)."""
+    s = get_settings()
+    if s.update_image:
+        return s.update_image.rstrip("/")
+    owner, _, name = s.update_repo.partition("/")
+    return f"ghcr.io/{owner.lower()}/{(name or owner).lower()}"
+
+
+def _ghcr_token(hote: str, depot: str) -> str:
+    """Jeton anonyme de ghcr.io (scope pull), sans identifiant ni secret."""
+    url = f"https://{hote}/token?scope=repository:{depot}:pull&service={hote}"
+    req = urllib.request.Request(url, headers={"User-Agent": f"Proprietas/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=GHCR_TIMEOUT) as resp:
+        jeton = json.loads(resp.read().decode("utf-8")).get("token")
+    if not jeton:
+        raise RuntimeError(f"jeton anonyme refusé par {hote}")
+    return jeton
+
+
+def image_existe(version: str) -> bool:
+    """Vrai si le manifeste `version` existe sur le registre (lecture anonyme).
+
+    Une panne réseau ou un refus du registre lève une exception : l'appelant cesse alors de
+    proposer des versions plutôt que d'en proposer une dont l'image n'est pas téléchargeable.
+    """
+    hote, _, depot = _image_ref().partition("/")
+    if not hote or not depot:
+        raise RuntimeError("référence d'image invalide")
+    jeton = _ghcr_token(hote, depot)
+    req = urllib.request.Request(
+        f"https://{hote}/v2/{depot}/manifests/{version}", method="HEAD",
+        headers={"User-Agent": f"Proprietas/{VERSION}", "Authorization": f"Bearer {jeton}",
+                 "Accept": ", ".join(("application/vnd.oci.image.index.v1+json",
+                                      "application/vnd.docker.distribution.manifest.list.v2+json",
+                                      "application/vnd.oci.image.manifest.v1+json",
+                                      "application/vnd.docker.distribution.manifest.v2+json"))})
+    try:
+        with urllib.request.urlopen(req, timeout=GHCR_TIMEOUT) as resp:
+            return resp.status == 200
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise RuntimeError(f"{hote} a répondu {exc.code}") from exc
+
+
+def _filtrer_images(releases: list[dict]) -> list[dict]:
+    """Ne garde que les versions dont l'image GHCR existe encore.
+
+    On vérifie au plus IMAGES_MAX candidates, de la plus récente à la plus ancienne ; dès que
+    l'une existe, c'est elle la plus récente proposable et les plus anciennes restent dans la
+    liste (notes de version). Aucune image parmi les candidates : liste vide, rien n'est proposé.
+    """
+    for i, r in enumerate(releases[:IMAGES_MAX]):
+        if image_existe(r["version"]):
+            return releases[i:]
+    return []
+
+
 def run_check() -> dict:
     """Vérifie les releases (cadence automatique ou bouton « Vérifier maintenant »)."""
     cache = _read("state.json")
@@ -142,9 +205,18 @@ def run_check() -> dict:
     try:
         code, data, etag = _fetch_releases(cache.get("etag", ""))
         releases = cache.get("releases", []) if code == 304 else _clean(data)
-        _write("state.json", {"etag": etag, "releases": releases, "checked_at": now, "error": ""})
     except Exception as exc:  # noqa: BLE001 — réseau / API : on note l'échec, rien ne casse
         _write("state.json", {**cache, "checked_at": now, "error": f"{type(exc).__name__} : {exc}"[:300]})
+        return state()
+    try:
+        releases = _filtrer_images(releases)
+    except Exception as exc:  # noqa: BLE001 — ghcr.io injoignable : ne rien proposer de nouveau
+        # On vide aussi l'ETag : sans liste en cache, un 304 ne permettrait plus de retrouver
+        # les releases ; la prochaine vérification doit les re-télécharger.
+        _write("state.json", {**cache, "etag": "", "releases": [], "checked_at": now,
+                              "error": f"{type(exc).__name__} : {exc}"[:300]})
+        return state()
+    _write("state.json", {"etag": etag, "releases": releases, "checked_at": now, "error": ""})
     return state()
 
 

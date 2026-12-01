@@ -79,6 +79,9 @@ class Settings(BaseSettings):
     # Dossier partagé avec l'applicateur de l'hôte (bind mount ./data/updates).
     update_dir: str = "./data/updates"
     update_repo: str = "LostInTheBugs/Proprietas"
+    # Image GHCR dont on vérifie l'existence avant de proposer une version. Vide : déduite de
+    # update_repo (ghcr.io/<propriétaire>/<dépôt>, en minuscules), comme dans docker-compose.yml.
+    update_image: str = ""
     # « server » : l'applicateur de l'hôte peut appliquer ; « desktop » : notification seule.
     update_mode: str = "server"
     # extra=ignore : une ancienne variable restée dans un .env (ex. COPRO_INSTANCE_ADMINS)
