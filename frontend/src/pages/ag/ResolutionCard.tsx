@@ -192,9 +192,9 @@ function DetailVotes({ r, lots, base }: { r: Resolution; lots: Lot[]; base: numb
         <table className="mt-1.5 w-full table-fixed border-collapse text-xs">
           <thead>
             <tr className="text-left text-slate-500">
-              <th className="w-2/5 pb-1 font-medium">Lot</th>
-              <th className="w-1/5 pb-1 font-medium">Tantièmes</th>
-              <th className="w-2/5 pb-1 font-medium">Vote</th>
+              <th className="w-1/3 pb-1 font-medium">Lot</th>
+              <th className="w-1/3 pb-1 font-medium">Tantièmes</th>
+              <th className="w-1/3 pb-1 font-medium">Vote</th>
             </tr>
           </thead>
           <tbody>
