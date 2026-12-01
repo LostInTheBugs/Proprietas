@@ -1,3 +1,11 @@
+## 2026.12.004 — 2026-12-01
+
+- Mobile (< 768 px) : la barre latérale fixe de 224 px — qui ne laissait que ~166 px au contenu à 390 px, sur toutes les pages — est remplacée par une barre du haut portant le logo, le nom de la copropriété et un bouton ☰. Le bouton ouvre la navigation dans un panneau posé par-dessus le contenu, sur fond assombri ; le panneau se ferme par ✕, par un clic sur le fond, par la touche Échap et automatiquement après le choix d'une page. Le sélecteur de copropriété, le menu utilisateur et la déconnexion restent accessibles dans le panneau ; les deux affichages partagent le même rendu, aucune divergence de libellés possible.
+- Accessibilité : bouton ☰ avec `aria-label`, `aria-expanded` et `aria-controls` ; panneau en `role="dialog"` + `aria-modal` ; focus renvoyé au bouton ☰ à la fermeture ; défilement de la page gelé tant que le panneau est ouvert.
+- Au-dessus de 768 px : affichage strictement inchangé (barre latérale 224 px, mêmes libellés, mêmes séparateurs, mêmes marges) ; sous 768 px seulement, les marges latérales du contenu passent de 32 px à 16 px.
+- Contrôle de débordement à 390 px (tableau de bord, lots, comptes, assemblées, documents, réglages) : `document.documentElement.scrollWidth` = 390 sur les six pages.
+- Frontend seulement : aucun changement d'API, aucune migration.
+
 ## 2026.12.003 — 2026-12-01
 
 - Historique : dans chaque AG terminée, chaque résolution se déplie pour montrer la majorité requise, le décompte pour/contre/abstention en tantièmes (‰) et le détail des votes par lot (numéro, tantièmes, voix) — en lecture seule, sans bouton de modification, de vote, de second vote ni case « amendée ».
