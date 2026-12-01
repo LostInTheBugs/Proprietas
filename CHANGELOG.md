@@ -1,3 +1,10 @@
+## 2026.12.001 — 2026-12-01
+
+- Assemblées générales : quand le sondage de dates est encore ouvert, le bloc « Choix de la date » s'affiche en tête de la carte de l'AG, avant l'ordre du jour, pour tous les rôles ; le copropriétaire y lit « Indiquez vos disponibilités avant le … » avec la date limite, dans un encadré coloré.
+- Carte d'AG : sections séparées par un titre et un filet — « Choix de la date », « Ordre du jour / Résolutions », puis réunion, informations et présences ; un sondage clos reste en bas, dans son encadré « sondage clos, date retenue ».
+- Carte d'AG, doublons retirés : un seul titre « 📅 Choix de la date » (plus de « 📅 Sondage de dates — disponibilités » juste dessous) et un seul badge de statut, celui de l'en-tête de la carte, en ouvert comme en clos.
+- Frontend seulement : aucun changement d'API, aucune migration.
+
 ## 2026.11.075 — 2026-11-30
 
 - Planificateur, drive et sauvegardes : plus aucune connexion à la base n'est tenue pendant une I/O réseau longue — une session courte par unité de travail (copropriété, AG, sondage, fichier, sauvegarde) dans les relances automatiques, les rappels, la supervision et les alertes ; les transferts vers le drive et le rapatriement lisent les métadonnées, rendent la connexion, transfèrent, puis rouvrent une session pour enregistrer ; la vérification du drive, le test du drive et l'export ZIP lisent d'abord les données et la liste des fichiers, puis libèrent la connexion avant d'interroger le stockage ; la sauvegarde immédiate n'occupe plus de session pendant le ZIP ni l'upload ; le diagnostic d'exposition fait ses appels HTTP hors session ; le PDF de mise en demeure est rendu une fois la connexion rendue. L'import ZIP (restauration) reste en une seule transaction, tout ou rien, à dessein (issue #125).

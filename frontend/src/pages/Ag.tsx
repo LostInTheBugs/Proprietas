@@ -12,6 +12,12 @@ import { useCles } from "../components/Cles";
 import { MandatsCard, useMandats } from "../components/Mandats";
 import { BoutonVoteEnLigne, VoteEnDirect } from "../components/VoteEnDirect";
 
+/** Sondage encore ouvert et dans les délais : le choix de la date passe en tête de la carte d'AG. */
+function sondageEnCours(ag: AG) {
+  if (ag.sondage?.statut !== "ouvert") return false;
+  return new Date(ag.sondage.date_limite).getTime() > Date.now();
+}
+
 /** Séance : l'AG a lieu aujourd'hui ou a eu lieu (vote en ligne possible), hors consultation écrite. */
 function enSeance(ag: AG) {
   const d = new Date();
@@ -126,21 +132,42 @@ export default function Ag() {
               </div>
             }
           >
-            <div className="space-y-5">
-              {ag.resolutions.length === 0 ? (
-                <Empty text="Aucune résolution à l'ordre du jour." />
-              ) : (
-                <div className="space-y-4">
-                  {ag.resolutions.map((r) => (
-                    <ResolutionCard key={r.id} r={r} lots={lots} total={total} majorites={majorites} isSyndic={isSyndic}
-                      seance={enSeance(ag)}
-                      aUnSecondVote={ag.resolutions.some((x) => x.second_vote_de_id === r.id)}
-                      onEdit={() => setModal({ type: "resolution", agId: ag.id, resolution: r })}
-                      onChanged={load} onError={setError} />
-                  ))}
-                </div>
+            <div className="space-y-6">
+              {/* Sondage encore ouvert : le choix de la date passe en tête, avant les résolutions, pour tous les rôles. */}
+              {ag.sondage && sondageEnCours(ag) && (
+                <section className="rounded-xl border-2 border-indigo-200 bg-indigo-50/40 p-4">
+                  <h3 className="text-sm font-semibold text-slate-800">📅 Choix de la date</h3>
+                  {!isSyndic && (
+                    <p className="mt-2 rounded-lg bg-white px-3 py-2 text-sm text-indigo-900 ring-1 ring-indigo-100">
+                      Indiquez vos disponibilités avant le <b>{fmtDateTime(ag.sondage.date_limite)}</b> : le syndic
+                      retiendra ensuite le début qui convient au plus grand nombre.
+                    </p>
+                  )}
+                  <div className="mt-3">
+                    <SondageDates agId={ag.id} ag={ag} isSyndic={isSyndic} onAgChanged={load} onError={setError} />
+                  </div>
+                </section>
               )}
-              <AgExtras agId={ag.id} ag={ag} lots={lots} isSyndic={isSyndic} onAgChanged={load} onError={setError} />
+
+              <section className="border-t border-slate-100 pt-5 first:border-0 first:pt-0">
+                <h3 className="mb-3 text-sm font-semibold text-slate-700">📋 Ordre du jour / Résolutions</h3>
+                {ag.resolutions.length === 0 ? (
+                  <Empty text="Aucune résolution à l'ordre du jour." />
+                ) : (
+                  <div className="space-y-4">
+                    {ag.resolutions.map((r) => (
+                      <ResolutionCard key={r.id} r={r} lots={lots} total={total} majorites={majorites} isSyndic={isSyndic}
+                        seance={enSeance(ag)}
+                        aUnSecondVote={ag.resolutions.some((x) => x.second_vote_de_id === r.id)}
+                        onEdit={() => setModal({ type: "resolution", agId: ag.id, resolution: r })}
+                        onChanged={load} onError={setError} />
+                    ))}
+                  </div>
+                )}
+              </section>
+
+              <AgExtras agId={ag.id} ag={ag} lots={lots} isSyndic={isSyndic} sondageEnHaut={sondageEnCours(ag)}
+                onAgChanged={load} onError={setError} />
             </div>
           </Card>
         ))
@@ -200,8 +227,8 @@ function Visio({ ag, isSyndic, onAgChanged, onError }: {
   );
 }
 
-function AgExtras({ agId, ag, lots, isSyndic, onAgChanged, onError }: {
-  agId: number; ag: AG; lots: Lot[]; isSyndic: boolean;
+function AgExtras({ agId, ag, lots, isSyndic, sondageEnHaut, onAgChanged, onError }: {
+  agId: number; ag: AG; lots: Lot[]; isSyndic: boolean; sondageEnHaut?: boolean;
   onAgChanged: () => void; onError: (e: string) => void;
 }) {
   const [invitations, setInvitations] = useState<Invitation[]>([]);
@@ -251,11 +278,18 @@ function AgExtras({ agId, ag, lots, isSyndic, onAgChanged, onError }: {
       </div>) : null;
 
   return (
-    <div className="space-y-4 border-t border-slate-100 pt-4">
+    <div className="space-y-4 border-t border-slate-100 pt-4 [&>*+*]:border-t [&>*+*]:border-slate-100 [&>*+*]:pt-4">
       {ag.type_ag !== "consultation_ecrite" && <Visio ag={ag} isSyndic={isSyndic} onAgChanged={onAgChanged} onError={onError} />}
       <VoteEnDirect agId={agId} seance={enSeance(ag)} onError={onError} />
-      {/* Sondage de dates */}
-      <SondageDates agId={agId} ag={ag} isSyndic={isSyndic} onAgChanged={onAgChanged} onError={onError} />
+      {/* Sondage de dates : ouvert, il est rendu en tête de carte (Ag.tsx) ; clos, il reste ici, en bas. */}
+      {!sondageEnHaut && ag.sondage && (
+        <section className="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+          <h3 className="mb-2 text-sm font-semibold text-slate-700">
+            📅 Choix de la date{ag.sondage.statut === "clos" ? " — date retenue" : ""}
+          </h3>
+          <SondageDates agId={agId} ag={ag} isSyndic={isSyndic} onAgChanged={onAgChanged} onError={onError} />
+        </section>
+      )}
 
       {/* Invitations */}
       {(isSyndic || invitations.length > 0) && (
