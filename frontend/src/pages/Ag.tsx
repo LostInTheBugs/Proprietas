@@ -285,7 +285,7 @@ function AgExtras({ agId, ag, lots, isSyndic, sondageEnHaut, onAgChanged, onErro
       {!sondageEnHaut && ag.sondage && (
         <section className="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
           <h3 className="mb-2 text-sm font-semibold text-slate-700">
-            📅 Choix de la date{ag.sondage.statut === "clos" ? " — sondage clos, date retenue" : ""}
+            📅 Choix de la date{ag.sondage.statut === "clos" ? " — date retenue" : ""}
           </h3>
           <SondageDates agId={agId} ag={ag} isSyndic={isSyndic} onAgChanged={onAgChanged} onError={onError} />
         </section>
