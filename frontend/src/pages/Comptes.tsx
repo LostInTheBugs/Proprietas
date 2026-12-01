@@ -75,7 +75,7 @@ export default function Comptes() {
             </p>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {exercices.length > 0 && (
             <Select value={exId ?? ""} onChange={(e) => setExId(Number(e.target.value))} className="w-40">
               {exercices.map((e) => (
@@ -184,6 +184,7 @@ export default function Comptes() {
               {budget.length === 0 ? (
                 <Empty text="Aucune ligne de budget. Ajoutez les postes prévus (entretien, assurance, énergie…)." />
               ) : (
+                <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -224,6 +225,7 @@ export default function Comptes() {
                     </tr>
                   </tbody>
                 </table>
+                </div>
               )}
             </Card>
 
@@ -331,6 +333,7 @@ export default function Comptes() {
               Ces mouvements sont datés d'une autre année que l'exercice affiché. Chacun sera rangé dans l'exercice
               de l'année de sa date (créé s'il n'existe pas encore).
             </p>
+            <div className="overflow-x-auto">
             <table className="w-full">
               <tbody>
                 {reclassement.mouvements.map((m) => (
@@ -343,6 +346,7 @@ export default function Comptes() {
                 ))}
               </tbody>
             </table>
+            </div>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setReclassement(null)}>Annuler</Button>
               <Button onClick={async () => {
@@ -855,6 +859,7 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
               Vous pouvez la corriger : la colonne « Travaux » est réservée au fonds de travaux (une avance travaux
               ne paiera jamais des charges).
             </p>
+            <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-slate-500">
@@ -887,6 +892,7 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
                 </tr>
               </tbody>
             </table>
+            </div>
             {!juste && (
               <p className="mt-1 text-xs text-red-700">Le total des parts doit être égal au montant reçu ({fmtEUR(montantNum || 0)}).</p>
             )}
