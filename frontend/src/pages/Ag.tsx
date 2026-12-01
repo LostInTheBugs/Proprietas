@@ -147,7 +147,7 @@ export default function Ag() {
           onAgChanged={load} onInvitationsChanged={rechargerInvitations} onError={setError} />
       ) : vueHistorique ? (
         <div className="space-y-6">
-          <HistoriqueAg ags={terminees} isSyndic={isSyndic} />
+          <HistoriqueAg ags={terminees} lots={lots} total={total} majorites={majorites} isSyndic={isSyndic} />
           <MandatsCard isSyndic={isSyndic} ags={ags} rev={revMandats} />
         </div>
       ) : (
