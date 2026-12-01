@@ -193,12 +193,7 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-semibold text-slate-700">📅 Sondage de dates — disponibilités</p>
-        <Badge color={clos ? "green" : limitePassee ? "amber" : "indigo"}>
-          {clos ? "Sondage clos" : limitePassee ? "Date limite passée" : "Sondage en cours"}
-        </Badge>
-      </div>
+      {/* Titre et badge portés par la carte de l'AG (h3 « Choix de la date » + badge d'en-tête) : rien ici. */}
       <p className="text-xs text-slate-500">
         Réponses jusqu'au <b>{fmtDateTime(sondage.date_limite)}</b>. AG estimée à <b>{sondage.duree_minutes} min</b> :
         un début n'est possible que si l'AG tient entièrement dans la plage.

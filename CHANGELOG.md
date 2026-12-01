@@ -2,6 +2,7 @@
 
 - Assemblées générales : quand le sondage de dates est encore ouvert, le bloc « Choix de la date » s'affiche en tête de la carte de l'AG, avant l'ordre du jour, pour tous les rôles ; le copropriétaire y lit « Indiquez vos disponibilités avant le … » avec la date limite, dans un encadré coloré.
 - Carte d'AG : sections séparées par un titre et un filet — « Choix de la date », « Ordre du jour / Résolutions », puis réunion, informations et présences ; un sondage clos reste en bas, dans son encadré « sondage clos, date retenue ».
+- Carte d'AG, doublons retirés : un seul titre « 📅 Choix de la date » (plus de « 📅 Sondage de dates — disponibilités » juste dessous) et un seul badge de statut, celui de l'en-tête de la carte, en ouvert comme en clos.
 - Frontend seulement : aucun changement d'API, aucune migration.
 
 ## 2026.11.075 — 2026-11-30
