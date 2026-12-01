@@ -47,7 +47,7 @@ def test_api_refuse_15_jours(client, token_a):
 
 
 def _ag():
-    return AG(date=date(2026, 12, 15), heure="18:30", type_ag="annuelle", lieu="Salle", resolutions=[])
+    return AG(id=7, date=date(2026, 12, 15), heure="18:30", type_ag="annuelle", lieu="Salle", resolutions=[])
 
 
 def test_email_de_convocation_presente_comme_information():

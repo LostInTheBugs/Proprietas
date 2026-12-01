@@ -41,6 +41,22 @@ def adresse_publique(copro) -> str:
     return (getattr(copro, "frontend_url", "") or get_settings().frontend_url or "").strip()
 
 
+def lien_ag(copro, ag, etape: str = "") -> str:
+    """URL de la page AG, onglet donné (``date``, ``ordre-du-jour``, ``convocation``, ``seance``).
+
+    Rend ``""`` quand l'adresse publique n'est pas réglée, et ``{url}/ag`` quand l'AG n'a pas d'``id``
+    (fixtures de test, AG pas encore enregistrée) : un lien d'e-mail ne doit jamais contenir
+    ``/ag/None/…``. Sans ``etape``, l'ancienne URL ``/ag`` reste valable.
+    """
+    url = adresse_publique(copro).rstrip("/")
+    if not url:
+        return ""
+    ag_id = getattr(ag, "id", None)
+    if ag_id is None or not etape:
+        return f"{url}/ag"
+    return f"{url}/ag/{ag_id}/{etape}"
+
+
 def envoyer_email(copro, destinataire: str, sujet: str, corps: str,
                   pieces_jointes: list[tuple[str, bytes, str]] | None = None) -> None:
     """Envoie un email avec les réglages de la copropriété, ou à défaut ceux de l'instance.
@@ -235,7 +251,10 @@ def convocation_texte(copro, ag, resolutions, syndic_nom: str, lien_confirmation
         lignes.append("  (à compléter)")
     url = adresse_publique(copro)
     if url:
-        lignes += ["", "Vous pouvez consulter les détails et répondre en ligne :", url]
+        # « Répondre en ligne » se fait dans l'onglet Séance (présence, pouvoir) ; une consultation
+        # écrite n'a pas de séance, son onglet utile est l'ordre du jour.
+        etape = "ordre-du-jour" if getattr(ag, "type_ag", "") == "consultation_ecrite" else "seance"
+        lignes += ["", "Vous pouvez consulter les détails et répondre en ligne :", lien_ag(copro, ag, etape)]
     if lien_confirmation:
         lignes += ["", "Merci de confirmer que vous avez bien reçu ce message, et d'indiquer si vous serez présent(e)"
                        + (", en visioconférence" if getattr(ag, "lien_visio", "") else "")
@@ -293,7 +312,7 @@ def sondage_invitation_texte(copro, ag, syndic_nom: str, relance: bool = False) 
     ]
     url = adresse_publique(copro).rstrip("/")
     if url:
-        lignes += ["", "Indiquez vos disponibilités :", f"{url}/ag"]
+        lignes += ["", "Indiquez vos disponibilités :", lien_ag(copro, ag, "date")]
     else:
         lignes += ["", "Indiquez vos disponibilités depuis votre compte Proprietas."]
     lignes += [
@@ -332,7 +351,7 @@ def rappel_sondage_syndic_texte(copro, ag, syndic_prenom: str, meilleur=None) ->
                        "proposées."]
     url = adresse_publique(copro).rstrip("/")
     if url:
-        lignes += ["", "Choisir le début :", f"{url}/ag"]
+        lignes += ["", "Choisir le début :", lien_ag(copro, ag, "date")]
     else:
         lignes += ["", "Choisissez le début depuis Proprietas (Assemblées générales)."]
     lignes += ["", "Cordialement,", "Proprietas"]
