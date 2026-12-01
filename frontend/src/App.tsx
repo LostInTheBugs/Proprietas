@@ -59,6 +59,9 @@ export default function App() {
           <Route path="banque" element={<SyndicRoute><Banque /></SyndicRoute>} />
           <Route path="messages" element={<SyndicRoute><Messages /></SyndicRoute>} />
           <Route path="ag" element={<Ag />} />
+          <Route path="ag/historique" element={<Ag />} />
+          <Route path="ag/:agId" element={<Ag />} />
+          <Route path="ag/:agId/:etape" element={<Ag />} />
           <Route path="documents" element={<Documents />} />
           <Route path="contacts" element={<Contacts />} />
           <Route path="contrats" element={<Contrats />} />

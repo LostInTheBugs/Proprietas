@@ -131,7 +131,7 @@ def test_instance_incomplete_ne_sert_pas(db, copro_a, smtp, instance, monkeypatc
 
 
 def _ag():
-    return SimpleNamespace(type_ag="annuelle", date=date(2027, 3, 15), heure="18:00", lieu="Hall")
+    return SimpleNamespace(id=12, type_ag="annuelle", date=date(2027, 3, 15), heure="18:00", lieu="Hall")
 
 
 def test_adresse_publique_dans_la_convocation(db, copro_a, monkeypatch):
@@ -140,7 +140,7 @@ def test_adresse_publique_dans_la_convocation(db, copro_a, monkeypatch):
     assert "http" not in texte and "consulter les détails" not in texte
     monkeypatch.setattr(get_settings(), "frontend_url", "https://copro.instance.fr")
     texte = convocation_texte(copro_a, _ag(), [], "Le syndic")
-    assert "consulter les détails" in texte and "https://copro.instance.fr" in texte
+    assert "consulter les détails" in texte and "https://copro.instance.fr/ag/12/seance" in texte
     copro_a.frontend_url = "https://ma-copro.fr"
     texte = convocation_texte(copro_a, _ag(), [], "Le syndic")
     assert "https://ma-copro.fr" in texte and "instance.fr" not in texte

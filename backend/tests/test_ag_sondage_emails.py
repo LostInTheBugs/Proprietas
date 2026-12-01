@@ -131,7 +131,7 @@ def test_invitation_aux_coproprietaires_avec_adresse(client, db, copro_a, syndic
     assert "  • jeudi 14 janvier 2027, 17:00–20:00" in corps
     assert "Durée estimée de l'assemblée : 60 minutes." in corps
     assert "Date limite pour répondre :" in corps
-    assert "https://copro.exemple.fr/ag" in corps
+    assert f"https://copro.exemple.fr/ag/{ag['id']}/date" in corps
     assert "Relance" not in corps
     print("\n===== E-MAIL D'INVITATION (généré par le test) =====\n" + corps + "\n===== FIN =====\n")
 
@@ -216,7 +216,7 @@ def test_rappel_au_syndic_une_seule_fois_apres_la_date_limite(client, db, copro_
     assert "La date limite du sondage de dates de la copropriété « Résidence A » est passée" in corps
     assert "Meilleur début calculé : mardi 12 janvier 2027 à 17:30–18:30 " \
            "(1 personne(s) disponible(s), 500 ‰)." in corps
-    assert "https://copro.exemple.fr/ag" in corps
+    assert f"https://copro.exemple.fr/ag/{ag['id']}/date" in corps
     print("\n===== E-MAIL AU SYNDIC (généré par le test) =====\n" + corps + "\n===== FIN =====\n")
 
     # Une seule fois par sondage, même bien après la date limite.
