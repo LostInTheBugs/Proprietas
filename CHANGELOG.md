@@ -1,3 +1,10 @@
+## 2026.12.005 — 2026-12-01
+
+- Frontend : react-router-dom 6.30.4 remplacé par react-router 7.18.7 (react-router-dom 7.18.7 conservé comme ré-export). La branche 6.x ne reçoit pas de correctif pour quatre avis de sécurité élevés qui faisaient échouer `npm audit --omit=dev --audit-level=high` : open redirect par barre oblique inversée dans `<Link>`/`useNavigate` (GHSA-wrjc-x8rr-h8h6), injection de constructeur via `deserializeErrors()` (GHSA-337j-9hxr-rhxg), open redirect par tabulation dans `redirect()` (GHSA-7m2v-44vx-v55w), ReDoS polynomial dans `matchPath`/`matchRoutes` (GHSA-x8j4-g9rr-8j87).
+- Imports migrés vers le paquet canonique `react-router` dans les 11 fichiers qui importaient `react-router-dom` ; aucun autre changement d'appel (`Routes`, `Route`, `Navigate`, `Link`, `NavLink`, `Outlet`, `useNavigate`, `useParams`, `useLocation`, `useSearchParams`).
+- Routage inchangé, y compris les routes récentes `ag`, `ag/historique`, `ag/:agId`, `ag/:agId/:etape` : le code n'utilisait aucun future flag v6 ni data router, et les redirections `replace` vers l'URL canonique restent en place. Vérifié au navigateur : connexion, menu, `/ag`, `/ag/historique`, `/ag/<id>/date`, bouton Retour, lien profond rechargé.
+- Frontend seulement : aucun changement d'API, aucune migration.
+
 ## 2026.12.004 — 2026-12-01
 
 - Mobile (< 768 px) : la barre latérale fixe de 224 px — qui ne laissait que ~166 px au contenu à 390 px, sur toutes les pages — est remplacée par une barre du haut portant le logo, le nom de la copropriété et un bouton ☰. Le bouton ouvre la navigation dans un panneau posé par-dessus le contenu, sur fond assombri ; le panneau se ferme par ✕, par un clic sur le fond, par la touche Échap et automatiquement après le choix d'une page. Le sélecteur de copropriété, le menu utilisateur et la déconnexion restent accessibles dans le panneau ; les deux affichages partagent le même rendu, aucune divergence de libellés possible.

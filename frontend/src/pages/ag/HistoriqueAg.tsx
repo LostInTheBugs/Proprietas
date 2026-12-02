@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Badge, Card, Empty } from "../../components/ui";
 import { fmtDate } from "../../types";
 import type { AG, Lot, Majorite } from "../../types";

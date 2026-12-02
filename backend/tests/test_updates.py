@@ -27,7 +27,7 @@ def _isoler(tmp_path, monkeypatch):
     monkeypatch.setattr(updates, "VERSION", "2026.10.001")
 
 
-def _github(monkeypatch, code=200, data=REL, etag='"abc"', exc=None):
+def _github(monkeypatch, code=200, data=REL, etag='"abc"', exc=None, images=None, image_exc=None):
     appels = []
 
     def fake(prev_etag=""):
@@ -36,7 +36,21 @@ def _github(monkeypatch, code=200, data=REL, etag='"abc"', exc=None):
             raise exc
         return code, data, etag
     monkeypatch.setattr(updates, "_fetch_releases", fake)
+    _images(monkeypatch, existantes=images, exc=image_exc)
     return appels
+
+
+def _images(monkeypatch, existantes=None, exc=None):
+    """Simule ghcr.io : `existantes` = versions dont l'image existe (None = toutes)."""
+    vues = []
+
+    def fake(version):
+        vues.append(version)
+        if exc:
+            raise exc
+        return existantes is None or version in existantes
+    monkeypatch.setattr(updates, "image_existe", fake)
+    return vues
 
 
 def test_vtuple_ordonne_versions_et_correctifs():
@@ -69,6 +83,65 @@ def test_check_erreur_reseau_notee_sans_planter(monkeypatch):
     st = updates.run_check()
     assert "réseau indisponible" in st["check"]["error"]
     assert st["available"] is False
+
+
+# ---------------------------------------------------------------- image GHCR (tâche 124b)
+def test_image_absente_propose_la_version_precedente(monkeypatch):
+    _github(monkeypatch, images={"2026.10.002"})        # 2026.10.003 : image supprimée
+    st = updates.run_check()
+    assert st["available"] is True
+    assert st["latest"]["version"] == "2026.10.002"
+    assert [c["version"] for c in st["changes"]] == ["2026.10.002"]
+
+
+def test_aucune_image_rien_n_est_propose(monkeypatch):
+    _github(monkeypatch, images=set())
+    st = updates.run_check()
+    assert st["available"] is False
+    assert st["latest"] is None
+
+
+def test_ghcr_injoignable_erreur_et_rien_propose(monkeypatch):
+    _github(monkeypatch, image_exc=OSError("ghcr.io injoignable"))
+    st = updates.run_check()
+    assert st["available"] is False
+    assert st["latest"] is None
+    assert "ghcr.io injoignable" in st["check"]["error"]
+
+
+def test_images_verifiees_au_plus_trois_candidates(monkeypatch):
+    data = [{"tag_name": f"2026.10.00{i}", "draft": False, "prerelease": False,
+             "published_at": "2026-10-20", "html_url": "", "body": ""} for i in range(5, 0, -1)]
+    monkeypatch.setattr(updates, "_fetch_releases", lambda prev="": (200, data, '"x"'))
+    vues = _images(monkeypatch, existantes=set())
+    st = updates.run_check()
+    assert vues == ["2026.10.005", "2026.10.004", "2026.10.003"]
+    assert st["available"] is False
+    assert st["latest"] is None
+
+
+def test_cas_normal_inchange(monkeypatch):
+    _github(monkeypatch)                                # toutes les images existent
+    st = updates.run_check()
+    assert st["latest"]["version"] == "2026.10.003"
+    assert [c["version"] for c in st["changes"]] == ["2026.10.003", "2026.10.002"]
+    assert st["check"]["error"] == ""
+
+
+def test_check_304_reverifie_l_image_supprimee(monkeypatch):
+    _github(monkeypatch)
+    updates.run_check()
+    _github(monkeypatch, code=304, data=[], images=set())   # release inchangée, image 003 supprimée
+    st = updates.run_check()
+    assert st["latest"] is None and st["available"] is False
+
+
+def test_reference_image_deduite_du_depot(monkeypatch):
+    s = get_settings()
+    monkeypatch.setattr(s, "update_image", "")
+    assert updates._image_ref() == "ghcr.io/lostinthebugs/proprietas"
+    monkeypatch.setattr(s, "update_image", "ghcr.io/exemple/copro")
+    assert updates._image_ref() == "ghcr.io/exemple/copro"
 
 
 @pytest.fixture(autouse=True)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { api } from "../api";
 import { useUser } from "../auth";
 import type { Recap, Mouvement, Travaux, InvitationsResult, Lot } from "../types";

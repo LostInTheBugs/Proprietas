@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { api, postAuthStep } from "../api";
 import type { LoginResponse } from "../types";
 import TwoFactorWizard from "../components/TwoFactorWizard";
