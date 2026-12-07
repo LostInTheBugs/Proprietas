@@ -1,3 +1,7 @@
+## 2026.12.009 — 2026-12-07
+
+- Sondage de dates : le syndic peut repousser la date limite, même passée, puis relancer ceux qui n'ont pas répondu ; le rappel automatique au syndic repart à la nouvelle date.
+
 ## 2026.12.008 — 2026-12-07
 
 - Appel de travaux : un appel de fonds peut être de nature « travaux » (hors budget). Il est réparti aux tantièmes généraux ou sur une clé, sans cotisation au fonds de travaux, et la régularisation des charges ne le compte plus comme une provision.
