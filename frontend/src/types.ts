@@ -399,6 +399,8 @@ export interface SondageEmails {
   relance_cibles: number;
   dernier_envoi: string | null;
   derniere_relance: string | null;
+  relance_auto_prevue?: string | null;    // date limite − 48 h (null : déjà partie ou plus possible)
+  relance_auto_envoyee?: string | null;
 }
 
 export interface RelanceLot {

@@ -325,6 +325,11 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
             Dernier envoi : <b>{emails.dernier_envoi ? fmtDateTime(emails.dernier_envoi) : "aucun"}</b>
             {" · "}
             Dernière relance : <b>{emails.derniere_relance ? fmtDateTime(emails.derniere_relance) : "aucune"}</b>
+            {" · "}
+            Relance automatique (48 h avant la date limite) :{" "}
+            <b>{emails.relance_auto_envoyee ? `partie le ${fmtDateTime(emails.relance_auto_envoyee)}`
+              : emails.relance_auto_prevue ? `prévue le ${fmtDateTime(emails.relance_auto_prevue)}${emails.dernier_envoi ? "" : " (si l'invitation est partie)"}`
+              : "—"}</b>
           </p>
           {!verrouille ? (
             <div className="flex flex-wrap items-center gap-2">

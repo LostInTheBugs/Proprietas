@@ -52,6 +52,9 @@ class AgSondage(Base):
     invitation_envoyee_le = Column(DateTime, nullable=True)
     relance_envoyee_le = Column(DateTime, nullable=True)
     rappel_syndic_envoye_le = Column(DateTime, nullable=True)
+    # Relance automatique 48 h avant la date limite (services/rappels_ag.run_relances_sondage) : une fois par date
+    # limite, remise à vide quand la date limite change.
+    relance_auto_envoyee_le = Column(DateTime, nullable=True)
 
     ag = relationship("AG", back_populates="sondage")
     propositions = relationship("AgSondageProposition", back_populates="sondage",

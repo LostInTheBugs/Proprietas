@@ -185,6 +185,7 @@ def modifier_date_limite(db: Session, ag: AG, date_limite: datetime, user=None, 
     avant = sondage.date_limite
     sondage.date_limite = date_limite
     sondage.rappel_syndic_envoye_le = None          # le rappel au syndic repartira à la nouvelle date limite
+    sondage.relance_auto_envoyee_le = None          # la relance automatique aussi, 48 h avant la nouvelle date
     audit.enregistrer(db, "sondage_date_limite_modifiee", user=user, copro_id=ag.copropriete_id, request=request,
                       detail=f"AG du {libelle_date(ag)} : date limite du sondage {avant:%d/%m/%Y %H:%M} → "
                              f"{date_limite:%d/%m/%Y %H:%M}")
@@ -372,10 +373,16 @@ def apercu_emails(db: Session, ag: AG) -> SondageEmailsOut:
     sondage = _sondage(ag)
     avec, sans = destinataires(db, ag, relance=False)
     avec_relance, _ = destinataires(db, ag, relance=True)
+    from app.services.rappels_ag import DELAI_RELANCE_AUTO
+    prevue = sondage.date_limite - DELAI_RELANCE_AUTO
+    a_venir = (sondage.statut == "ouvert" and sondage.relance_auto_envoyee_le is None
+               and sondage.date_limite > datetime.now())
     return SondageEmailsOut(destinataires=len(avec), sans_email=sans,
                             relance_cibles=len(avec_relance),
                             dernier_envoi=sondage.invitation_envoyee_le,
-                            derniere_relance=sondage.relance_envoyee_le)
+                            derniere_relance=sondage.relance_envoyee_le,
+                            relance_auto_prevue=prevue if a_venir else None,
+                            relance_auto_envoyee=sondage.relance_auto_envoyee_le)
 
 
 def _envoyer_a(db: Session, ag: AG, copro, personnes, sujet: str, corps: str, action: str,

@@ -938,6 +938,8 @@ class SondageEmailsOut(BaseModel):
     relance_cibles: int = 0
     dernier_envoi: Optional[datetime] = None
     derniere_relance: Optional[datetime] = None
+    relance_auto_prevue: Optional[datetime] = None     # date limite − 48 h (None : déjà partie, ou plus possible)
+    relance_auto_envoyee: Optional[datetime] = None
 
 
 class IntervalleIn(BaseModel):
