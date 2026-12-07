@@ -27,7 +27,7 @@ from app.schemas import (
     ModeleResolutionOut, ResolutionsTypesIn,
     MaReponseOut, PersonneCourteOut, PresenceIn, PresencesOut, ReponseAgIn,
     AGIn, AGUpdateIn, AGOut, ResolutionIn, ResolutionOut, VoteIn, VoteOut, ResolutionResult,
-    PropositionIn, SondageOut, SondageResumeOut, DisposIn, ValidationDebutIn, DureeIn,
+    PropositionIn, SondageOut, SondageResumeOut, DisposIn, ValidationDebutIn, DureeIn, DateLimiteIn,
     SondageEmailsOut, InvitationOut, InvitationsResult,
 )
 
@@ -483,6 +483,18 @@ def modifier_duree_sondage(ag_id: int, data: DureeIn, db: Session = Depends(get_
     """Durée estimée de l'AG pour tout le sondage, modifiable tant qu'aucune réponse n'existe (409)."""
     ag = get_owned(db, AG, ag_id, get_or_create_copro(db, user), label="AG")
     sondage_ag.modifier_duree(db, ag, data.duree_minutes)
+    db.commit()
+    db.refresh(ag)
+    return sondage_ag.etat(db, ag, user)
+
+
+@router.put("/ag/{ag_id}/sondage/date-limite", response_model=SondageOut)
+def modifier_date_limite_sondage(ag_id: int, data: DateLimiteIn, request: Request, db: Session = Depends(get_db),
+                                 user: User = Depends(require_syndic)):
+    """Repousse la date limite d'un sondage ouvert, même passée, pour relancer (409 si clos, 422 si la date est
+    passée ou ne précède pas la dernière plage)."""
+    ag = get_owned(db, AG, ag_id, get_or_create_copro(db, user), label="AG")
+    sondage_ag.modifier_date_limite(db, ag, data.date_limite, user=user, request=request)
     db.commit()
     db.refresh(ag)
     return sondage_ag.etat(db, ag, user)

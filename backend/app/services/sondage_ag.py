@@ -165,6 +165,33 @@ def supprimer_proposition(db: Session, proposition: AgSondageProposition) -> AgS
     return sondage
 
 
+def modifier_date_limite(db: Session, ag: AG, date_limite: datetime, user=None, request=None) -> AgSondage:
+    """Repousse (ou avance) la date limite d'un sondage ouvert, même passée (demande de Fred, 07/12/2026) : les
+    réponses, l'invitation et la relance repartent jusqu'à elle, et le rappel automatique au syndic aussi.
+
+    La date est dans le futur et précède le début de la dernière plage proposée (422) ; sondage clos : 409.
+    """
+    sondage = _sondage(ag)
+    if sondage.statut != "ouvert":
+        raise HTTPException(409, "Le sondage est clos : sa date limite ne change plus.")
+    if date_limite.tzinfo is not None:
+        date_limite = date_limite.replace(tzinfo=None)
+    if date_limite <= datetime.now():
+        raise HTTPException(422, "La nouvelle date limite doit être dans le futur.")
+    dernier = max((bornes(p)[0] for p in sondage.propositions), default=None)
+    if dernier is not None and date_limite >= dernier:
+        raise HTTPException(422, f"La date limite doit précéder le début de la dernière plage proposée "
+                                 f"({dernier:%d/%m/%Y %H:%M}) : ajoutez d'abord des plages plus tardives.")
+    avant = sondage.date_limite
+    sondage.date_limite = date_limite
+    sondage.rappel_syndic_envoye_le = None          # le rappel au syndic repartira à la nouvelle date limite
+    audit.enregistrer(db, "sondage_date_limite_modifiee", user=user, copro_id=ag.copropriete_id, request=request,
+                      detail=f"AG du {libelle_date(ag)} : date limite du sondage {avant:%d/%m/%Y %H:%M} → "
+                             f"{date_limite:%d/%m/%Y %H:%M}")
+    db.flush()
+    return sondage
+
+
 def modifier_duree(db: Session, ag: AG, duree_minutes: int) -> AgSondage:
     """Durée estimée de l'AG pour tout le sondage, tant qu'aucune réponse n'existe (409 ensuite)."""
     sondage = _sondage(ag)

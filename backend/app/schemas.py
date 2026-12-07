@@ -967,6 +967,10 @@ class ValidationDebutIn(BaseModel):
     debut: datetime
 
 
+class DateLimiteIn(BaseModel):
+    date_limite: datetime
+
+
 class DureeIn(BaseModel):
     duree_minutes: int
 
