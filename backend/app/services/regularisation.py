@@ -107,28 +107,74 @@ def creer(db: Session, ex, date_echeance: date) -> AppelFonds:
     return appel
 
 
-def en_attente(db: Session, copro_id: int) -> list[dict]:
-    """Exercices dont les charges réelles ne sont pas encore portées aux comptes des lots : écart non nul entre
-    charges réelles et provisions, et pas d'appel « Régularisation des charges ». Les exercices couverts par la
-    base de la reprise de l'historique sont exclus (leurs soldes sont dans la reprise).
+def _par_ensemble(groupes, par_lot: dict) -> dict[int, Decimal]:
+    """{lot principal : somme des montants des lots de l'ensemble}."""
+    return {g[0].id: arrondi(somme(D(par_lot.get(l.id, 0)) for l in g)) for g in groupes}
 
-    Chaque entrée garde l'écart par ensemble (`ecarts`, clé : lot principal) pour le solde estimé du récapitulatif :
-    une estimation, exigible seulement après approbation des comptes et régularisation (décret n° 67-223, art. 6-2).
+
+def en_attente(db: Session, copro_id: int) -> list[dict]:
+    """Sommes pas encore appelées aux lots, par exercice (demandes de Fred, 07/12/2026). Les exercices couverts par
+    la base de la reprise de l'historique sont exclus (leurs soldes sont dans la reprise).
+
+    - Charges et travaux : dû = charges courantes réelles (comme `calcul`) + travaux (par leur clé, ou imputés à un
+      lot) ; appelé = toutes les parts « charges » des appels de l'exercice, appel de régularisation compris. Les
+      travaux ne passent pas par la régularisation : sans appel de travaux, ils restent dus après elle.
+    - Fonds de travaux, s'il est actif : cotisation = taux × budget voté ; sans budget, taux × charges courantes
+      réelles (choix de Fred). Manquant = cotisation − parts « fonds de travaux » appelées, aux tantièmes généraux.
+
+    Chaque entrée garde, par ensemble (clé : lot principal), l'écart (`ecarts`) et le fonds de travaux manquant
+    (`ft`) pour le solde estimé du récapitulatif. Estimation : ces sommes ne sont dues qu'une fois appelées
+    (régularisation après approbation des comptes, décret n° 67-223, art. 6-2 ; appel de travaux ; cotisation).
     """
+    from app.models.copropriete import Copropriete
     from app.models.exercice import Exercice
     from app.services import reprise
+    from app.services.cles import depenses_reparties
+    copro = db.get(Copropriete, copro_id)
+    taux = D(copro.fonds_travaux_taux_pct or 0) if copro is not None and copro.fonds_travaux_actif else D(0)
+    lots = db.query(Lot).filter(Lot.copropriete_id == copro_id).order_by(Lot.id).all()
+    groupes = ensembles.ensembles(db, copro_id, lots)
     b = reprise.base(db, copro_id)
     out = []
     for ex in db.query(Exercice).filter(Exercice.copropriete_id == copro_id).order_by(Exercice.annee).all():
         if b is not None and ex.annee <= b.date.year:
             continue
-        if appel_existant(db, ex) is not None:
-            continue
         c = calcul(db, ex)
-        ecarts = {l["lot_id"]: l["ecart"] for l in c["lignes"] if l["ecart"] != Decimal("0")}
-        if not ecarts:
+        courantes = {l["lot_id"]: l["charges_reelles"] for l in c["lignes"]}          # déjà par ensemble
+        travaux = [m for m in db.query(Mouvement).filter(Mouvement.exercice_id == ex.id, Mouvement.type == "depense",
+                                                          Mouvement.categorie == "travaux")]
+        travaux_lot: dict[int, Decimal] = dict(depenses_reparties(db, copro_id, travaux))
+        for m in travaux:
+            if m.lot_id is not None:
+                travaux_lot[m.lot_id] = travaux_lot.get(m.lot_id, D(0)) + D(m.montant or 0)
+        travaux_ens = _par_ensemble(groupes, travaux_lot)
+        parts = (db.query(AppelLot).join(AppelFonds, AppelLot.appel_id == AppelFonds.id)
+                 .filter(AppelFonds.exercice_id == ex.id, AppelFonds.reprise_etat_id.is_(None)).all())
+        appele_lot: dict[int, Decimal] = {}
+        ft_appele_lot: dict[int, Decimal] = {}
+        for p in parts:
+            appele_lot[p.lot_id] = appele_lot.get(p.lot_id, D(0)) + D(p.montant_charges or 0)
+            ft_appele_lot[p.lot_id] = ft_appele_lot.get(p.lot_id, D(0)) + D(p.montant_fonds_travaux or 0)
+        appele_ens = _par_ensemble(groupes, appele_lot)
+        ecarts = {k: arrondi(courantes.get(k, D(0)) + travaux_ens[k] - appele_ens[k]) for k in appele_ens}
+        ecarts = {k: v for k, v in ecarts.items() if v != Decimal("0")}
+
+        budget = arrondi(somme(D(l.montant or 0) for l in ex.budget_lines))
+        ft_du = arrondi((budget if budget > 0 else c["total_charges_reelles"]) * taux / D(100))
+        ft_appele = arrondi(somme(ft_appele_lot.values()))
+        ft: dict[int, Decimal] = {}
+        if ft_du > ft_appele:
+            du_lot = {p["lot"].id: p["montant_charges"] for p in repartir_par_tantiemes(ft_du, lots)} if lots else {}
+            ft = {k: v for k, v in _par_ensemble(groupes, {i: du_lot.get(i, D(0)) - ft_appele_lot.get(i, D(0))
+                                                           for i in du_lot}).items() if v != Decimal("0")}
+        if not ecarts and not ft:
             continue
         out.append({"exercice_id": ex.id, "annee": ex.annee, "cloture": bool(ex.cloture), "approuve": c["approuve"],
-                    "charges_reelles": c["total_charges_reelles"], "provisions": c["total_provisions"],
-                    "ecart": c["total_ecart"], "ecarts": ecarts})
+                    "regularise": appel_existant(db, ex) is not None,
+                    "charges_reelles": c["total_charges_reelles"], "travaux": arrondi(somme(travaux_ens.values())),
+                    "provisions": arrondi(somme(appele_ens.values())),
+                    "ecart": arrondi(somme(courantes.values()) + somme(travaux_ens.values()) - somme(appele_ens.values())),
+                    "fonds_travaux_du": ft_du, "fonds_travaux_appele": ft_appele,
+                    "fonds_travaux_manquant": max(arrondi(ft_du - ft_appele), D(0)),
+                    "ecarts": ecarts, "ft": ft})
     return out

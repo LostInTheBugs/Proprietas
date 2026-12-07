@@ -538,8 +538,11 @@ def recap(db: Session = Depends(get_db), user: User = Depends(get_current_user))
     for groupe in ensembles.ensembles(db, copro.id, lots):
         totaux = {k: arrondi(somme(par_lot[l.id][k] for l in groupe))
                   for k in ("appels_charges", "appels_fonds", "encaisse", "solde")}
-        estime = arrondi(totaux["solde"] + somme(a["ecarts"].get(groupe[0].id, 0) for a in attente))
-        ens_out.append(EnsembleSolde(lot=groupe[0], annexes=groupe[1:], solde_estime=estime, **totaux))
+        charges = arrondi(somme(a["ecarts"].get(groupe[0].id, 0) for a in attente))
+        fonds = arrondi(somme(a["ft"].get(groupe[0].id, 0) for a in attente))
+        ens_out.append(EnsembleSolde(lot=groupe[0], annexes=groupe[1:], estime_charges=charges,
+                                     estime_fonds_travaux=fonds, solde_estime=arrondi(totaux["solde"] + charges + fonds),
+                                     **totaux))
 
     return RecapOut(
         exercice_id=ex.id, annee=ex.annee,
@@ -554,7 +557,7 @@ def recap(db: Session = Depends(get_db), user: User = Depends(get_current_user))
         **{f"tresorerie_{k}": v for k, v in reprise.tresorerie(db, copro.id).items()},
         appels_en_cours=appels_en_cours,
         lots=lots_out,
-        a_regulariser=[{k: v for k, v in a.items() if k != "ecarts"} for a in attente],
+        a_regulariser=[{k: v for k, v in a.items() if k not in ("ecarts", "ft")} for a in attente],
         ensembles=ens_out,
         nb_lots=len(lots),
         **regime_out,

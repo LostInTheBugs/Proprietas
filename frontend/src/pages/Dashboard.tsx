@@ -298,7 +298,8 @@ export default function Dashboard() {
                   <th className="pb-2 text-right font-medium">Appels</th>
                   <th className="pb-2 text-right font-medium">Payé</th>
                   <th className="pb-2 text-right font-medium">Solde</th>
-                  {attente.length > 0 && <th className="pb-2 text-right font-medium" title="Solde + part des charges pas encore régularisées">Estimé</th>}
+                  {attente.length > 0 && <th className="pb-2 text-right font-medium" title="Charges et travaux, puis fonds de travaux, pas encore appelés">Non appelé</th>}
+                  {attente.length > 0 && <th className="pb-2 text-right font-medium" title="Solde + sommes pas encore appelées (estimation)">Estimé (cumul)</th>}
                   <th className="pb-2 text-right font-medium" />
                 </tr>
               </thead>
@@ -328,13 +329,19 @@ export default function Dashboard() {
                       )}
                     </td>
                     {attente.length > 0 && (
+                      <td className="py-2.5 text-right text-xs tabular-nums text-slate-600">
+                        <span className="block" title="Charges et travaux pas encore appelés">charges {fmtEUR(l.estime_charges ?? 0)}</span>
+                        <span className="block" title="Cotisations au fonds de travaux pas encore appelées">fonds trav. {fmtEUR(l.estime_fonds_travaux ?? 0)}</span>
+                      </td>
+                    )}
+                    {attente.length > 0 && (
                       <td className="py-2.5 text-right tabular-nums">
                         {l.solde_estime == null ? "—" : Math.abs(l.solde_estime) < 0.01 ? (
                           <span className="text-slate-500">0</span>
                         ) : l.solde_estime > 0 ? (
-                          <span className="font-semibold text-amber-700" title="À devoir après régularisation (estimation)">{fmtEUR(l.solde_estime)}</span>
+                          <span className="font-semibold text-amber-700" title="À devoir une fois ces sommes appelées (estimation)">{fmtEUR(l.solde_estime)}</span>
                         ) : (
-                          <span className="text-emerald-700" title="En crédit après régularisation (estimation)">{fmtEUR(l.solde_estime)}</span>
+                          <span className="text-emerald-700" title="En crédit une fois ces sommes appelées (estimation)">{fmtEUR(l.solde_estime)}</span>
                         )}
                       </td>
                     )}
@@ -361,7 +368,7 @@ export default function Dashboard() {
               <span className="text-3xl">{attente.length > 0 ? "⚠️" : "✅"}</span>
               <p className="text-sm text-slate-600">
                 {attente.length > 0
-                  ? "Aucun appel impayé, mais des charges ne sont pas encore régularisées : voir la colonne « Estimé »."
+                  ? "Aucun appel impayé, mais des sommes ne sont pas encore appelées : voir la colonne « Estimé (cumul) »."
                   : "Tous les lots sont à jour."}
               </p>
             </div>
