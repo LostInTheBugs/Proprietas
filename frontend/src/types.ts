@@ -168,6 +168,7 @@ export interface Appel {
   inclut_fonds_travaux: boolean;
   fonds_travaux_montant: number;
   cle_id?: number | null;       // appel sur une seule clé ; null : réparti comme le budget
+  nature?: "provisions" | "travaux";   // travaux : hors budget, hors régularisation
   parts: AppelLot[];
 }
 

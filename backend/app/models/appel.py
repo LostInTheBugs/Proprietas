@@ -23,6 +23,9 @@ class AppelFonds(Base):
     # Appel sur une seule clé de répartition (ex. travaux de l'ascenseur) ; NULL : réparti comme le budget
     # de l'exercice, chaque part selon sa clé (services/cles.py).
     cle_id = Column(Integer, ForeignKey("cles_repartition.id"), nullable=True)
+    # « provisions » (sur le budget) ou « travaux » (hors budget, loi n° 65-557, art. 14-2) : la régularisation des
+    # charges ne compte que les provisions (services/regularisation.py).
+    nature = Column(String, nullable=False, default="provisions", server_default="provisions")
 
     exercice = relationship("Exercice", back_populates="appels", foreign_keys=[exercice_id])
     parts = relationship("AppelLot", back_populates="appel", cascade="all, delete-orphan")
