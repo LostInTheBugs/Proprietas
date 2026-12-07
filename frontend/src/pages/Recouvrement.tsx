@@ -178,8 +178,8 @@ export default function Recouvrement() {
         <div>
           <SoldesARegulariser exercices={attente} syndic />
           <p className="-mt-2 text-xs text-slate-500">
-            Les relances et mises en demeure ne portent que sur les sommes appelées : régularisez d'abord ces exercices.
-            Le tableau de bord montre le solde estimé de chaque lot.
+            Les relances et mises en demeure ne portent que sur les sommes appelées : régularisez et appelez d’abord ces sommes.
+            Le tableau de bord montre le cumul estimé de chaque lot.
           </p>
         </div>
       )}

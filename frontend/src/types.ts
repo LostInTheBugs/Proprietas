@@ -257,18 +257,25 @@ export interface EnsembleSolde {
   appels_fonds: number;
   encaisse: number;
   solde: number;
-  solde_estime?: number;   // solde + écarts des exercices pas encore régularisés (estimation)
+  estime_charges?: number;        // charges et travaux pas encore appelés
+  estime_fonds_travaux?: number;  // cotisations au fonds de travaux pas encore appelées
+  solde_estime?: number;          // solde + les deux (estimation)
 }
 
-/** Exercice dont les charges réelles ne sont pas encore portées aux comptes des lots. */
+/** Exercice dont des sommes (charges, travaux, fonds de travaux) ne sont pas encore appelées aux lots. */
 export interface ExerciceARegulariser {
   exercice_id: number;
   annee: number;
   cloture: boolean;
   approuve: boolean;
+  regularise: boolean;
   charges_reelles: number;
-  provisions: number;
-  ecart: number;
+  travaux: number;
+  provisions: number;              // parts « charges » appelées, régularisation comprise
+  ecart: number;                   // charges réelles + travaux − provisions
+  fonds_travaux_du: number;
+  fonds_travaux_appele: number;
+  fonds_travaux_manquant: number;
 }
 
 export interface Vote {

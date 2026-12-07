@@ -782,19 +782,26 @@ class EnsembleSolde(BaseModel):
     appels_fonds: float = 0.0
     encaisse: float = 0.0
     solde: float = 0.0
-    # Solde + écarts des exercices pas encore régularisés (services/regularisation.en_attente) : estimation.
-    solde_estime: float = 0.0
+    # Sommes pas encore appelées (services/regularisation.en_attente) : estimation.
+    estime_charges: float = 0.0          # charges et travaux non appelés
+    estime_fonds_travaux: float = 0.0    # cotisations au fonds de travaux non appelées
+    solde_estime: float = 0.0            # solde + les deux
 
 
 class ExerciceARegulariser(BaseModel):
-    """Exercice dont les charges réelles ne sont pas encore portées aux comptes des lots."""
+    """Exercice dont des sommes (charges, travaux, fonds de travaux) ne sont pas encore appelées aux lots."""
     exercice_id: int
     annee: int
     cloture: bool
     approuve: bool
+    regularise: bool = False
     charges_reelles: float
-    provisions: float
-    ecart: float
+    travaux: float = 0.0
+    provisions: float                    # parts « charges » appelées (régularisation comprise)
+    ecart: float                         # charges réelles + travaux − provisions
+    fonds_travaux_du: float = 0.0
+    fonds_travaux_appele: float = 0.0
+    fonds_travaux_manquant: float = 0.0
 
 
 class RecapOut(BaseModel):
