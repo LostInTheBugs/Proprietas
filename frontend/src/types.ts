@@ -247,6 +247,7 @@ export interface Recap {
   budget_moyen_3_exercices: number | null; // null = moins de 3 exercices consécutifs budgétés
   lots: EtatDateLot[];
   ensembles?: EnsembleSolde[];
+  a_regulariser?: ExerciceARegulariser[];
 }
 
 export interface EnsembleSolde {
@@ -256,6 +257,18 @@ export interface EnsembleSolde {
   appels_fonds: number;
   encaisse: number;
   solde: number;
+  solde_estime?: number;   // solde + écarts des exercices pas encore régularisés (estimation)
+}
+
+/** Exercice dont les charges réelles ne sont pas encore portées aux comptes des lots. */
+export interface ExerciceARegulariser {
+  exercice_id: number;
+  annee: number;
+  cloture: boolean;
+  approuve: boolean;
+  charges_reelles: number;
+  provisions: number;
+  ecart: number;
 }
 
 export interface Vote {
