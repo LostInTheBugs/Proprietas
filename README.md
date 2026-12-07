@@ -50,7 +50,9 @@ se créer normalement depuis la page de connexion.
   « loué » ou « vacant » — déclarée lot par lot par son propriétaire dans Réglages →
   Mes lots ; aucun nom de locataire enregistré, RGPD)
 - **Comptabilité simplifiée** : budget prévisionnel, appels de fonds automatiques par tantièmes,
-  encaissements / dépenses, solde par lot, quittances
+  encaissements / dépenses, solde par lot, quittances ; tant que des charges ne sont pas régularisées (comptes non
+  approuvés, ou exercice sans appel de provisions), le tableau de bord et le recouvrement le signalent et
+  montrent le **solde estimé** de chaque lot
 - **Charges spéciales** (loi du 10 juillet 1965, art. 10) : **clés de répartition** (bâtiment, escalier,
   ascenseur, garages…) avec leurs propres millièmes par lot (page Lots) ; une clé par ligne de budget et par
   dépense commune ; un appel de provisions se partage comme le budget, chaque part par sa clé (ou sur une

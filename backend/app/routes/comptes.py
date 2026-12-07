@@ -532,13 +532,14 @@ def recap(db: Session = Depends(get_db), user: User = Depends(get_current_user))
             encaisse=t["encaisse"], solde=t["solde"],
         ))
     # Lots non séparables : une entrée par ensemble (lot principal + annexes).
+    # Exercices pas encore régularisés : leurs écarts (par ensemble, sur le lot principal) donnent le solde estimé.
+    attente = regularisation.en_attente(db, copro.id)
     ens_out = []
     for groupe in ensembles.ensembles(db, copro.id, lots):
-        ens_out.append(EnsembleSolde(
-            lot=groupe[0], annexes=groupe[1:],
-            **{k: arrondi(somme(par_lot[l.id][k] for l in groupe))
-               for k in ("appels_charges", "appels_fonds", "encaisse", "solde")},
-        ))
+        totaux = {k: arrondi(somme(par_lot[l.id][k] for l in groupe))
+                  for k in ("appels_charges", "appels_fonds", "encaisse", "solde")}
+        estime = arrondi(totaux["solde"] + somme(a["ecarts"].get(groupe[0].id, 0) for a in attente))
+        ens_out.append(EnsembleSolde(lot=groupe[0], annexes=groupe[1:], solde_estime=estime, **totaux))
 
     return RecapOut(
         exercice_id=ex.id, annee=ex.annee,
@@ -553,6 +554,7 @@ def recap(db: Session = Depends(get_db), user: User = Depends(get_current_user))
         **{f"tresorerie_{k}": v for k, v in reprise.tresorerie(db, copro.id).items()},
         appels_en_cours=appels_en_cours,
         lots=lots_out,
+        a_regulariser=[{k: v for k, v in a.items() if k != "ecarts"} for a in attente],
         ensembles=ens_out,
         nb_lots=len(lots),
         **regime_out,

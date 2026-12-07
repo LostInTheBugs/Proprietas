@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
 import { api } from "../api";
 import { useUser } from "../auth";
-import type { Recap, Mouvement, Travaux, InvitationsResult, Lot } from "../types";
+import type { Recap, Mouvement, Travaux, InvitationsResult, Lot, EnsembleSolde } from "../types";
 import { fmtEUR, fmtDate } from "../types";
 import { Card, Stat, Badge, Empty } from "../components/ui";
 import { MesAvances } from "../components/Avances";
 import { FacturesAPayerCard } from "../components/FacturesAPayer";
 import { MandatsAlerte } from "../components/Mandats";
+import { SoldesARegulariser } from "../components/SoldesARegulariser";
 
 const MOIS_COURTS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
@@ -47,9 +48,11 @@ export default function Dashboard() {
 
   const tauxRecouvrement = recap.budget_previsionnel > 0 ? (recap.encaisse / recap.budget_previsionnel) * 100 : 0;
   // Lots non séparables : une ligne par ensemble (lot principal + annexes).
-  const unites = recap.ensembles ?? recap.lots.map((l) => ({ ...l, annexes: [] as Lot[] }));
+  const unites: EnsembleSolde[] = recap.ensembles ?? recap.lots.map((l) => ({ ...l, annexes: [] as Lot[] }));
   const impayes = unites.filter((l) => l.solde > 0.01);
   const totalImpayes = impayes.reduce((s, l) => s + l.solde, 0);
+  // Exercices pas encore régularisés : soldes incomplets, colonne « Estimé ».
+  const attente = recap.a_regulariser ?? [];
 
   // Trésorerie mensuelle (exercice = année civile)
   const mois = Array.from({ length: 12 }, (_, i) => ({
@@ -287,6 +290,7 @@ export default function Dashboard() {
             <Empty text="Aucun lot — créez les lots dans l'onglet Lots & occupants." />
           ) : (
             <div className="overflow-x-auto">
+            <SoldesARegulariser exercices={attente} syndic={isSyndic} />
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -294,6 +298,7 @@ export default function Dashboard() {
                   <th className="pb-2 text-right font-medium">Appels</th>
                   <th className="pb-2 text-right font-medium">Payé</th>
                   <th className="pb-2 text-right font-medium">Solde</th>
+                  {attente.length > 0 && <th className="pb-2 text-right font-medium" title="Solde + part des charges pas encore régularisées">Estimé</th>}
                   <th className="pb-2 text-right font-medium" />
                 </tr>
               </thead>
@@ -322,6 +327,17 @@ export default function Dashboard() {
                         <span className="font-medium text-emerald-600">{fmtEUR(l.solde)}</span>
                       )}
                     </td>
+                    {attente.length > 0 && (
+                      <td className="py-2.5 text-right tabular-nums">
+                        {l.solde_estime == null ? "—" : Math.abs(l.solde_estime) < 0.01 ? (
+                          <span className="text-slate-500">0</span>
+                        ) : l.solde_estime > 0 ? (
+                          <span className="font-semibold text-amber-700" title="À devoir après régularisation (estimation)">{fmtEUR(l.solde_estime)}</span>
+                        ) : (
+                          <span className="text-emerald-700" title="En crédit après régularisation (estimation)">{fmtEUR(l.solde_estime)}</span>
+                        )}
+                      </td>
+                    )}
                     <td className="py-2.5 text-right">
                       <a
                         href={`/api/export/quittances/${recap.exercice_id}?lot_id=${l.lot.id}`}
@@ -342,8 +358,12 @@ export default function Dashboard() {
         <Card title="Impayés">
           {impayes.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
-              <span className="text-3xl">✅</span>
-              <p className="text-sm text-slate-600">Tous les lots sont à jour.</p>
+              <span className="text-3xl">{attente.length > 0 ? "⚠️" : "✅"}</span>
+              <p className="text-sm text-slate-600">
+                {attente.length > 0
+                  ? "Aucun appel impayé, mais des charges ne sont pas encore régularisées : voir la colonne « Estimé »."
+                  : "Tous les lots sont à jour."}
+              </p>
             </div>
           ) : (
             <div className="space-y-3">

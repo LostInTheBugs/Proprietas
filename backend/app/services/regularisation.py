@@ -105,3 +105,30 @@ def creer(db: Session, ex, date_echeance: date) -> AppelFonds:
         db.add(AppelLot(appel_id=appel.id, lot_id=l["lot_id"], montant_charges=l["ecart"],
                         montant_fonds_travaux=D(0)))
     return appel
+
+
+def en_attente(db: Session, copro_id: int) -> list[dict]:
+    """Exercices dont les charges réelles ne sont pas encore portées aux comptes des lots : écart non nul entre
+    charges réelles et provisions, et pas d'appel « Régularisation des charges ». Les exercices couverts par la
+    base de la reprise de l'historique sont exclus (leurs soldes sont dans la reprise).
+
+    Chaque entrée garde l'écart par ensemble (`ecarts`, clé : lot principal) pour le solde estimé du récapitulatif :
+    une estimation, exigible seulement après approbation des comptes et régularisation (décret n° 67-223, art. 6-2).
+    """
+    from app.models.exercice import Exercice
+    from app.services import reprise
+    b = reprise.base(db, copro_id)
+    out = []
+    for ex in db.query(Exercice).filter(Exercice.copropriete_id == copro_id).order_by(Exercice.annee).all():
+        if b is not None and ex.annee <= b.date.year:
+            continue
+        if appel_existant(db, ex) is not None:
+            continue
+        c = calcul(db, ex)
+        ecarts = {l["lot_id"]: l["ecart"] for l in c["lignes"] if l["ecart"] != Decimal("0")}
+        if not ecarts:
+            continue
+        out.append({"exercice_id": ex.id, "annee": ex.annee, "cloture": bool(ex.cloture), "approuve": c["approuve"],
+                    "charges_reelles": c["total_charges_reelles"], "provisions": c["total_provisions"],
+                    "ecart": c["total_ecart"], "ecarts": ecarts})
+    return out

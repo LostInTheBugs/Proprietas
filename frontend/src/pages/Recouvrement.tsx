@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { VendeursCard } from "../components/Ventes";
+import { SoldesARegulariser } from "../components/SoldesARegulariser";
 import { useUser } from "../auth";
 import type {
   DecompteLigne,
+  ExerciceARegulariser,
   Mise19_2,
+  Recap,
   RecouvrementActe,
   RecouvrementDossier,
   RecouvrementLot,
@@ -87,6 +90,11 @@ export default function Recouvrement() {
   const [dossierId, setDossierId] = useState<number | null>(null);
   const [taux, setTaux] = useState("");
   const [tauxBusy, setTauxBusy] = useState(false);
+  // Charges pas encore régularisées : les relances ne portent que sur les appels émis.
+  const [attente, setAttente] = useState<ExerciceARegulariser[]>([]);
+  useEffect(() => {
+    api.get<Recap>("/recap").then((r) => setAttente(r.a_regulariser ?? [])).catch(() => {});
+  }, []);
 
   const load = useCallback(async () => {
     if (isSyndic) {
@@ -166,6 +174,15 @@ export default function Recouvrement() {
       </div>
 
       {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+      {isSyndic && attente.length > 0 && (
+        <div>
+          <SoldesARegulariser exercices={attente} syndic />
+          <p className="-mt-2 text-xs text-slate-500">
+            Les relances et mises en demeure ne portent que sur les sommes appelées : régularisez d'abord ces exercices.
+            Le tableau de bord montre le solde estimé de chaque lot.
+          </p>
+        </div>
+      )}
       {resultat && (
         <p className="rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-800">
           {resultat.envoyes} relance(s) envoyée(s)

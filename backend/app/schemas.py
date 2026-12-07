@@ -782,6 +782,19 @@ class EnsembleSolde(BaseModel):
     appels_fonds: float = 0.0
     encaisse: float = 0.0
     solde: float = 0.0
+    # Solde + écarts des exercices pas encore régularisés (services/regularisation.en_attente) : estimation.
+    solde_estime: float = 0.0
+
+
+class ExerciceARegulariser(BaseModel):
+    """Exercice dont les charges réelles ne sont pas encore portées aux comptes des lots."""
+    exercice_id: int
+    annee: int
+    cloture: bool
+    approuve: bool
+    charges_reelles: float
+    provisions: float
+    ecart: float
 
 
 class RecapOut(BaseModel):
@@ -805,6 +818,8 @@ class RecapOut(BaseModel):
     regime_petite_copro: bool = False
     nb_lots_principaux: int = 0
     budget_moyen_3_exercices: Optional[float] = None
+    # Exercices pas encore régularisés : les soldes ci-dessus ne comptent pas leurs charges réelles.
+    a_regulariser: List[ExerciceARegulariser] = []
 
 
 # ---------- AG / résolutions ----------
