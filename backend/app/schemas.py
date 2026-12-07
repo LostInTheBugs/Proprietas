@@ -472,6 +472,8 @@ class AppelIn(BaseModel):
     montant_total: Montant = Decimal("0.00")
     inclut_fonds_travaux: bool = False
     cle_id: Optional[int] = None          # appel sur une seule clé ; None : réparti comme le budget
+    # « provisions » (budget) ou « travaux » (hors budget : tantièmes généraux ou clé, sans fonds de travaux).
+    nature: Literal["provisions", "travaux"] = "provisions"
 
 
 class AppelLotOut(BaseModel):
@@ -494,6 +496,7 @@ class AppelOut(BaseModel):
     inclut_fonds_travaux: bool = False
     fonds_travaux_montant: float = 0.0
     cle_id: Optional[int] = None
+    nature: str = "provisions"
     parts: List[AppelLotOut] = []
 
 

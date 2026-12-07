@@ -194,7 +194,7 @@ def list_appels(exercice_id: int, db: Session = Depends(get_db), user: User = De
             id=a.id, exercice_id=a.exercice_id, libelle=a.libelle,
             date_emission=a.date_emission, date_echeance=a.date_echeance,
             montant_total=a.montant_total, inclut_fonds_travaux=a.inclut_fonds_travaux,
-            fonds_travaux_montant=a.fonds_travaux_montant, cle_id=a.cle_id, parts=parts,
+            fonds_travaux_montant=a.fonds_travaux_montant, cle_id=a.cle_id, nature=a.nature or "provisions", parts=parts,
         ))
     return out
 
@@ -217,16 +217,20 @@ def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db),
         date_emission=data.date_emission,
         date_echeance=data.date_echeance,
         montant_total=data.montant_total,
-        inclut_fonds_travaux=data.inclut_fonds_travaux and copro.fonds_travaux_actif,
+        # Appel de travaux : jamais de cotisation au fonds de travaux (assise sur le budget, art. 14-2-1).
+        inclut_fonds_travaux=data.inclut_fonds_travaux and copro.fonds_travaux_actif and data.nature != "travaux",
         fonds_travaux_montant=D(0),
         cle_id=data.cle_id,
+        nature=data.nature,
     )
     db.add(appel)
     db.flush()
 
     # Charges : sur une seule clé, ou comme le budget de l'exercice, clé par clé (services/cles.py).
     # Fonds de travaux : par les tantièmes généraux.
-    charges = (cles.repartir(db, copro.id, data.montant_total, data.cle_id) if data.cle_id is not None
+    # Appel de travaux sans clé : tantièmes généraux (cles.repartir avec None), pas « comme le budget ».
+    charges = (cles.repartir(db, copro.id, data.montant_total, data.cle_id)
+               if data.cle_id is not None or data.nature == "travaux"
                else cles.repartir_selon_budget(db, copro.id, ex.id, data.montant_total))
     taux = copro.fonds_travaux_taux_pct if appel.inclut_fonds_travaux else D(0)
     fonds = ({p["lot"].id: p.get("montant_fonds_travaux", D(0))
@@ -255,7 +259,7 @@ def _appel_out(db: Session, a: AppelFonds) -> AppelOut:
         id=a.id, exercice_id=a.exercice_id, libelle=a.libelle,
         date_emission=a.date_emission, date_echeance=a.date_echeance,
         montant_total=a.montant_total, inclut_fonds_travaux=a.inclut_fonds_travaux,
-        fonds_travaux_montant=a.fonds_travaux_montant, cle_id=a.cle_id, parts=parts,
+        fonds_travaux_montant=a.fonds_travaux_montant, cle_id=a.cle_id, nature=a.nature or "provisions", parts=parts,
     )
 
 

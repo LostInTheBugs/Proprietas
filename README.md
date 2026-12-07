@@ -49,7 +49,8 @@ se créer normalement depuis la page de connexion.
   utilisateurs** — « zéro fiche »), **occupation des lots** (« propriétaire occupant »,
   « loué » ou « vacant » — déclarée lot par lot par son propriétaire dans Réglages →
   Mes lots ; aucun nom de locataire enregistré, RGPD)
-- **Comptabilité simplifiée** : budget prévisionnel, appels de fonds automatiques par tantièmes,
+- **Comptabilité simplifiée** : budget prévisionnel, appels de fonds automatiques par tantièmes (provisions sur le
+  budget, ou **appel de travaux** hors budget, qui n'entre pas dans la régularisation),
   encaissements / dépenses, solde par lot, quittances ; tant que des sommes ne sont pas appelées aux lots (charges
   non régularisées, travaux sans appel, cotisations au fonds de travaux), le tableau de bord et le recouvrement le
   signalent et montrent le **cumul estimé** de chaque lot

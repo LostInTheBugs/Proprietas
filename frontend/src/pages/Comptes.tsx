@@ -238,7 +238,10 @@ export default function Comptes() {
                     <div key={a.id} className="rounded-lg border border-slate-200 p-3">
                       <div className="flex items-start justify-between">
                         <div>
-                          <p className="font-medium text-slate-800">{a.libelle}</p>
+                          <p className="font-medium text-slate-800">
+                            {a.libelle}
+                            {a.nature === "travaux" && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">Travaux</span>}
+                          </p>
                           <p className="text-xs text-slate-500">
                             Émis le {fmtDate(a.date_emission)}
                             {a.date_echeance && <> · échéance {fmtDate(a.date_echeance)}</>}
@@ -560,11 +563,14 @@ function AppelModal({ exId, lots, cles, onClose, onSaved, onError }: { exId: num
   const [dateEmission, setDateEmission] = useState(new Date().toISOString().slice(0, 10));
   const [dateEcheance, setDateEcheance] = useState("");
   const [ft, setFt] = useState(true);
+  const [nature, setNature] = useState<"provisions" | "travaux">("provisions");
+  const travaux = nature === "travaux";
   async function save() {
     try {
       await api.post(`/exercices/${exId}/appels`, {
         libelle, montant_total: Number(montant), date_emission: dateEmission,
-        date_echeance: dateEcheance || null, inclut_fonds_travaux: ft, cle_id: cleId === "" ? null : Number(cleId),
+        date_echeance: dateEcheance || null, inclut_fonds_travaux: ft && !travaux, cle_id: cleId === "" ? null : Number(cleId),
+        nature,
       });
       onSaved();
     } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
@@ -572,28 +578,38 @@ function AppelModal({ exId, lots, cles, onClose, onSaved, onError }: { exId: num
   return (
     <Modal open title="Appel de fonds" onClose={onClose}>
       <div className="space-y-3">
-        <Input label="Libellé" value={libelle} onChange={(e) => setLibelle(e.target.value)} placeholder="Appel 1er trimestre 2026" />
+        <Select label="Nature" value={nature} onChange={(e) => setNature(e.target.value as "provisions" | "travaux")}>
+          <option value="provisions">Provisions sur le budget</option>
+          <option value="travaux">Travaux (hors budget)</option>
+        </Select>
+        <Input label="Libellé" value={libelle} onChange={(e) => setLibelle(e.target.value)}
+          placeholder={travaux ? "Travaux VMC" : "Appel 1er trimestre 2026"} />
         <Input label="Montant total (€)" type="number" step="0.01" value={montant} onChange={(e) => setMontant(e.target.value)} />
         <div className="grid grid-cols-2 gap-3">
           <Input label="Date d'émission" type="date" value={dateEmission} onChange={(e) => setDateEmission(e.target.value)} />
           <Input label="Échéance" type="date" value={dateEcheance} onChange={(e) => setDateEcheance(e.target.value)} />
         </div>
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input type="checkbox" checked={ft} onChange={(e) => setFt(e.target.checked)} />
-          Inclure la cotisation fonds de travaux (5 % du montant)
-        </label>
+        {!travaux && (
+          <label className="flex items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={ft} onChange={(e) => setFt(e.target.checked)} />
+            Inclure la cotisation fonds de travaux (5 % du montant)
+          </label>
+        )}
         {cles.length > 0 && (
           <Select label="Répartition" value={cleId} onChange={(e) => setCleId(e.target.value)}>
-            <option value="">Comme le budget de l'exercice (chaque part par sa clé)</option>
+            <option value="">{travaux ? "Tantièmes généraux (tous les lots)" : "Comme le budget de l'exercice (chaque part par sa clé)"}</option>
             {cles.map((c) => <option key={c.id} value={c.id}>Seulement la clé « {c.nom} »</option>)}
           </Select>
         )}
         <p className="text-xs leading-relaxed text-slate-500">
+          {travaux && "Appel de travaux : il finance les dépenses de travaux, n'est pas une provision et n'entre pas dans la régularisation des charges. "}
           {cles.length === 0
             ? `Le montant sera réparti automatiquement entre les ${lots.length} lots au prorata des millièmes.`
-            : cleId === ""
-              ? "Le montant est partagé entre charges générales et clés comme le budget voté, puis chaque part entre les lots concernés. La cotisation au fonds de travaux suit les tantièmes généraux."
-              : "Le montant est réparti entre les seuls lots de cette clé, selon ses millièmes."}
+            : cleId !== ""
+              ? "Le montant est réparti entre les seuls lots de cette clé, selon ses millièmes."
+              : travaux
+                ? "Le montant est réparti entre tous les lots au prorata des tantièmes généraux."
+                : "Le montant est partagé entre charges générales et clés comme le budget voté, puis chaque part entre les lots concernés. La cotisation au fonds de travaux suit les tantièmes généraux."}
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Annuler</Button>
