@@ -1,3 +1,7 @@
+## 2026.12.007 — 2026-12-07
+
+- Cumul estimé par lot : en plus des charges non régularisées, les travaux sans appel de travaux et les cotisations au fonds de travaux non appelées (sans budget voté : taux × charges réelles). Colonnes « Non appelé » et « Estimé (cumul) » au tableau de bord.
+
 ## 2026.12.006 — 2026-12-07
 
 - Soldes incomplets : le tableau de bord et le recouvrement signalent les exercices dont les charges ne sont pas encore régularisées (comptes non approuvés, ou aucun appel de provisions) et montrent le solde estimé de chaque lot (colonne « Estimé »).
