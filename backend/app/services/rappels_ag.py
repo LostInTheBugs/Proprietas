@@ -60,6 +60,64 @@ def run_rappels_ag(db: Session, maintenant: datetime | None = None, fabrique=Non
     return stats
 
 
+DELAI_RELANCE_AUTO = timedelta(hours=48)       # relance automatique : 48 h avant la date limite
+DELAI_APRES_ENVOI = timedelta(hours=24)        # pas si l'invitation ou une relance manuelle est toute récente
+
+
+def run_relances_sondage(db: Session, maintenant: datetime | None = None, fabrique=None) -> dict:
+    """Relance automatique des copropriétaires sans disponibilité saisie, 48 h avant la date limite (demande de
+    Fred, 07/12/2026).
+
+    Une seule fois par date limite (`ag_sondages.relance_auto_envoyee_le`, remise à vide quand la date limite
+    change). Seulement pour un sondage ouvert dont l'invitation est partie depuis au moins 24 h, sans relance
+    manuelle dans les 24 dernières heures. Le sondage est marqué avant l'envoi : un échec n'est pas réessayé (il
+    est tracé), et un sondage où tout le monde a répondu n'est plus examiné.
+
+    Retour : {"sondages": n, "envoyes": n, "erreurs": [...]}
+    """
+    maintenant = maintenant or datetime.now()
+    fabrique = fabrique or (lambda: envoi_serie.session_courte(db))
+    stats = {"sondages": 0, "envoyes": 0, "erreurs": []}
+    lecture = fabrique()
+    try:
+        ids = [s.id for s in (lecture.query(AgSondage)
+                              .filter(AgSondage.statut == "ouvert", AgSondage.date_limite > maintenant,
+                                      AgSondage.date_limite <= maintenant + DELAI_RELANCE_AUTO,
+                                      AgSondage.relance_auto_envoyee_le.is_(None),
+                                      AgSondage.invitation_envoyee_le.isnot(None),
+                                      AgSondage.invitation_envoyee_le <= maintenant - DELAI_APRES_ENVOI)
+                              .all())
+               if s.relance_envoyee_le is None or s.relance_envoyee_le <= maintenant - DELAI_APRES_ENVOI]
+    finally:
+        lecture.close()
+    for sondage_id in ids:
+        court = fabrique()
+        try:
+            sondage = court.get(AgSondage, sondage_id)
+            ag = court.get(AG, sondage.ag_id) if sondage is not None else None
+            copro = court.get(Copropriete, ag.copropriete_id) if ag is not None else None
+            if ag is None or copro is None:
+                continue
+            sondage.relance_auto_envoyee_le = maintenant
+            court.commit()
+            avec, _ = sondage_ag.destinataires(court, ag, relance=True)
+            if not avec:
+                continue
+            syndic = court.query(User).filter(User.copropriete_id == copro.id, User.role == "syndic").first()
+            nom = (syndic.nom if syndic is not None else "") or "Le syndic"
+            envoyes, erreurs = sondage_ag._envoyer_a(
+                court, ag, copro, avec, emailer.sondage_invitation_sujet(copro, ag, relance=True),
+                emailer.sondage_invitation_texte(copro, ag, nom, relance=True), "sondage_relance_auto_envoyee",
+                champ_date="relance_envoyee_le", maintenant=maintenant)
+            stats["envoyes"] += envoyes
+            stats["erreurs"] += [f"{copro.nom}: {e}" for e in erreurs]
+            if envoyes:
+                stats["sondages"] += 1
+        finally:
+            court.close()
+    return stats
+
+
 def run_rappels_sondage(db: Session, maintenant: datetime | None = None, fabrique=None) -> dict:
     """Rappel automatique au syndic quand la date limite d'un sondage est passée et qu'il est encore ouvert.
 

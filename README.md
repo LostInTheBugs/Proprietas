@@ -103,7 +103,8 @@ se créer normalement depuis la page de connexion.
   date limite ; chaque copropriétaire coche ses créneaux d'une heure, une fois pour tous ses lots (tantièmes généraux
   additionnés) ; totaux personnes/tantièmes et meilleur créneau (personnes, puis tantièmes, puis le plus tôt) ; le
   syndic retient un créneau — l'AG reste en projet, il convoque ensuite ; convocation, information et PV sont bloqués
-  tant que la date n'est pas fixée
+  tant que la date n'est pas fixée ; invitation et relance par e-mail, **relance automatique 48 h avant la date
+  limite** de ceux qui n'ont pas répondu, date limite repoussable (même passée) pour relancer
 - **Résolutions types de l'AG annuelle** : à la création (ou bouton « Résolutions types »), bureau de séance,
   approbation des comptes de l'exercice écoulé (reliée à l'exercice), quitus, budget de l'exercice suivant
   (montant repris), cotisation au fonds de travaux (art. 25) pré-cochés ; ajustement du budget en cours,

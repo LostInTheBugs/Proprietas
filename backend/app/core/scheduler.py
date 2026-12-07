@@ -9,7 +9,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from app.core.database import SessionLocal
 from app.services.envoi_serie import session_courte
 from app.services.relance_auto import run_relances_auto
-from app.services.rappels_ag import run_rappels_ag, run_rappels_sondage
+from app.services.rappels_ag import run_rappels_ag, run_rappels_sondage, run_relances_sondage
 
 log = logging.getLogger("uvicorn.error")
 
@@ -124,6 +124,9 @@ def _tick_relances() -> None:
         stats_ag = run_rappels_ag(db, fabrique=fabrique)
         if stats_ag["ag_rappel"] > 0:
             log.info("Rappels AG : %s", stats_ag)
+        stats_relance = run_relances_sondage(db, fabrique=fabrique)
+        if stats_relance["envoyes"] > 0 or stats_relance["erreurs"]:
+            log.info("Relances automatiques de sondage : %s", stats_relance)
         stats_sondage = run_rappels_sondage(db, fabrique=fabrique)
         if stats_sondage["envoyes"] > 0 or stats_sondage["erreurs"]:
             log.info("Rappels de sondage : %s", stats_sondage)
