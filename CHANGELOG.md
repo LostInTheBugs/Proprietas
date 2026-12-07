@@ -1,3 +1,7 @@
+## 2026.12.008 — 2026-12-07
+
+- Appel de travaux : un appel de fonds peut être de nature « travaux » (hors budget). Il est réparti aux tantièmes généraux ou sur une clé, sans cotisation au fonds de travaux, et la régularisation des charges ne le compte plus comme une provision.
+
 ## 2026.12.007 — 2026-12-07
 
 - Cumul estimé par lot : en plus des charges non régularisées, les travaux sans appel de travaux et les cotisations au fonds de travaux non appelées (sans budget voté : taux × charges réelles). Colonnes « Non appelé » et « Estimé (cumul) » au tableau de bord.
