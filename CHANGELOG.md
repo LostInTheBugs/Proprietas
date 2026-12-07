@@ -1,3 +1,7 @@
+## 2026.12.010 — 2026-12-08
+
+- Sondage de dates : relance automatique, 48 h avant la date limite, des copropriétaires qui n'ont pas répondu (une fois par date limite, réarmée si elle est repoussée).
+
 ## 2026.12.009 — 2026-12-07
 
 - Sondage de dates : le syndic peut repousser la date limite, même passée, puis relancer ceux qui n'ont pas répondu ; le rappel automatique au syndic repart à la nouvelle date.
