@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { AG, InvitationsResult, Sondage, SondageEmails, SondageProposition } from "../types";
-import { fmtDate, fmtDateTime } from "../types";
+import { fmtDate, fmtDateTime, toLocalInput } from "../types";
 import { Badge, Button } from "./ui";
 
 /** « 2027-01-12T17:30:00 » → « 17:30 ». */
@@ -33,6 +33,10 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
   const [envoiSondage, setEnvoiSondage] = useState<InvitationsResult | null>(null);
   const [busyInviter, setBusyInviter] = useState(false);
   const [busyRelance, setBusyRelance] = useState(false);
+  // Repousser la date limite (même passée), puis relancer ceux qui n'ont pas répondu.
+  const [limite, setLimite] = useState("");
+  const [relancerApres, setRelancerApres] = useState(true);
+  const [busyLimite, setBusyLimite] = useState(false);
 
   const load = useCallback(async () => {
     if (!ag.sondage) { setSondage(null); return; }
@@ -43,6 +47,8 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
     setSondage(s);
     setProprietaire(moi.coproprietaire);
     setDuree(String(s.duree_minutes));
+    // Date proposée : la date limite actuelle, ou dans 3 jours si elle est passée.
+    setLimite(toLocalInput(new Date(Math.max(new Date(s.date_limite).getTime(), Date.now() + 3 * 86400000))));
     setDispos(Object.fromEntries(s.propositions.map((p) => [
       p.id, p.mes_intervalles.map((i) => ({ debut: hm(i.debut), fin: hm(i.fin) })),
     ])));
@@ -136,6 +142,27 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
     }
   }
 
+  async function repousserLimite() {
+    if (!limite) return;
+    setBusyLimite(true);
+    setEnvoiSondage(null);
+    try {
+      await api.put<Sondage>(`/ag/${agId}/sondage/date-limite`, { date_limite: limite });
+      if (relancerApres) {
+        const cibles = (await api.get<SondageEmails>(`/ag/${agId}/sondage/emails`)).relance_cibles;
+        if (cibles > 0 && confirm(`Date limite modifiée. Relancer maintenant les ${cibles} copropriétaire(s) sans disponibilité saisie ?`)) {
+          setEnvoiSondage(await api.post<InvitationsResult>(`/ag/${agId}/sondage/relancer`));
+        }
+      }
+      await load();
+      onAgChanged();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Erreur"); // 409 et 422 du serveur, tels quels
+    } finally {
+      setBusyLimite(false);
+    }
+  }
+
   async function relancerSondage() {
     if (!confirm(`Relancer les ${emails?.relance_cibles ?? 0} copropriétaire(s) sans disponibilité saisie ?`)) return;
     setBusyRelance(true);
@@ -218,6 +245,25 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
               </Button>
             )}
           </div>
+          {!clos && (
+            <div className={`flex flex-wrap items-end gap-3 ${limitePassee ? "rounded-lg border border-amber-200 bg-amber-50 p-2" : ""}`}>
+              <label className="text-sm">
+                <span className="mb-1 block font-medium text-slate-600">
+                  {limitePassee ? "Date limite passée — nouvelle date limite" : "Date limite des réponses"}
+                </span>
+                <input type="datetime-local" value={limite} onChange={(e) => setLimite(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+              </label>
+              <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                <input type="checkbox" checked={relancerApres} onChange={(e) => setRelancerApres(e.target.checked)} />
+                puis relancer ceux qui n'ont pas répondu
+              </label>
+              <Button variant={limitePassee ? "primary" : "secondary"} className="px-2.5 py-1.5 text-xs"
+                disabled={busyLimite || !limite} onClick={repousserLimite}>
+                {busyLimite ? "Enregistrement…" : limitePassee ? "Repousser la date limite" : "Modifier la date limite"}
+              </Button>
+            </div>
+          )}
           {plagesModifiables && !edition && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-slate-500">
@@ -293,7 +339,8 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
             </div>
           ) : (
             <p className="text-xs text-slate-500">
-              Sondage clos ou date limite passée : l'invitation et la relance ne partent plus.
+              {clos ? "Sondage clos : l'invitation et la relance ne partent plus."
+                : "Date limite passée : repoussez-la ci-dessus pour relancer ceux qui n'ont pas répondu."}
             </p>
           )}
           {envoiSondage && (
