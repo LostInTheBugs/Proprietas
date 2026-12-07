@@ -1,3 +1,7 @@
+## 2026.12.006 — 2026-12-07
+
+- Soldes incomplets : le tableau de bord et le recouvrement signalent les exercices dont les charges ne sont pas encore régularisées (comptes non approuvés, ou aucun appel de provisions) et montrent le solde estimé de chaque lot (colonne « Estimé »).
+
 ## 2026.12.005 — 2026-12-01
 
 - Frontend : react-router-dom 6.30.4 remplacé par react-router 7.18.7 (react-router-dom 7.18.7 conservé comme ré-export). La branche 6.x ne reçoit pas de correctif pour quatre avis de sécurité élevés qui faisaient échouer `npm audit --omit=dev --audit-level=high` : open redirect par barre oblique inversée dans `<Link>`/`useNavigate` (GHSA-wrjc-x8rr-h8h6), injection de constructeur via `deserializeErrors()` (GHSA-337j-9hxr-rhxg), open redirect par tabulation dans `redirect()` (GHSA-7m2v-44vx-v55w), ReDoS polynomial dans `matchPath`/`matchRoutes` (GHSA-x8j4-g9rr-8j87).
