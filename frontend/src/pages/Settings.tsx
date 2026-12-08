@@ -32,6 +32,16 @@ export default function Settings() {
   const [adminInstance, setAdminInstance] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
+  // Invitation d'accès (e-mail ou courrier PDF) : résultat affiché au-dessus de la liste des comptes.
+  const [invitation, setInvitation] = useState("");
+  async function inviterParEmail(u: User) {
+    setError(""); setInvitation("");
+    try {
+      await api.post(`/auth/users/${u.id}/invitation`);
+      setInvitation(`Invitation envoyée à ${u.email}.`);
+      await loadComptes();
+    } catch (e) { setError(e instanceof Error ? e.message : "Erreur"); }
+  }
   const [smtpTest, setSmtpTest] = useState<{ ok: boolean; detail: string } | null>(null);
   const [smtpBusy, setSmtpBusy] = useState(false);
   // Serveur d'envoi de l'instance (COPRO_SMTP_* dans le .env) : repli des copropriétés sans serveur.
@@ -633,6 +643,7 @@ export default function Settings() {
           action={<Button onClick={() => setModal({})}>+ Ajouter</Button>}
         >
           <div className="space-y-2">
+            {invitation && <p className="rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-800">{invitation}</p>}
             {users.map((u) => {
               return (
                 <div key={u.id} className="flex items-center justify-between rounded-lg border border-slate-100 px-3 py-2">
@@ -642,12 +653,28 @@ export default function Settings() {
                       {u.id === me?.id && <span className="ml-2 text-xs font-normal text-slate-500">(vous)</span>}
                     </p>
                     <p className="text-xs text-slate-500">{u.email}</p>
+                    {u.jamais_connecte && u.id !== me?.id && (
+                      <p className="text-xs text-amber-700">
+                        Jamais connecté{u.derniere_invitation ? ` · invité le ${fmtDate(u.derniere_invitation)}` : " · pas encore invité"}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     {u.notification_postale && <Badge color="amber">Voie postale</Badge>}
                     <Badge color={u.role === "syndic" ? "indigo" : "slate"}>
                       {u.role === "syndic" ? "Syndic" : "Copropriétaire"}
                     </Badge>
+                    {u.jamais_connecte && u.id !== me?.id && (<>
+                      <button onClick={() => inviterParEmail(u)} title="Envoyer le lien d'activation par e-mail (30 jours)"
+                        className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50">
+                        ✉️ Inviter
+                      </button>
+                      <a href={`/api/auth/users/${u.id}/invitation.pdf`} title="Courrier à imprimer, avec le QR code du lien (30 jours)"
+                        onClick={() => window.setTimeout(loadComptes, 1500)}
+                        className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50">
+                        📄 Courrier
+                      </a>
+                    </>)}
                     <button
                       onClick={() => setModal({ user: u })}
                       className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50"
@@ -686,7 +713,7 @@ export default function Settings() {
           item={modal.user}
           isSelf={modal.user?.id === me?.id}
           onClose={() => setModal(null)}
-          onSaved={async () => { setModal(null); await loadComptes(); }}
+          onSaved={async (msg?: string) => { setModal(null); setInvitation(msg ?? ""); await loadComptes(); }}
           onError={setError}
         />
       )}
@@ -696,7 +723,7 @@ export default function Settings() {
 
 function UserModal({ item, isSelf, onClose, onSaved, onError }: {
   item?: User; isSelf?: boolean;
-  onClose: () => void; onSaved: () => void; onError: (e: string) => void;
+  onClose: () => void; onSaved: (message?: string) => void; onError: (e: string) => void;
 }) {
   const [f, setF] = useState({
     prenom: item?.prenom ?? "",
@@ -710,6 +737,7 @@ function UserModal({ item, isSelf, onClose, onSaved, onError }: {
   const [postale, setPostale] = useState(!!item?.notification_postale);
   const [recueLe, setRecueLe] = useState(new Date().toISOString().slice(0, 10));
   const [enAg, setEnAg] = useState(false);
+  const [inviter, setInviter] = useState(true);   // création : envoyer l'invitation d'accès par e-mail
   const set = (k: keyof typeof f, v: string) => setF((prev) => ({ ...prev, [k]: v }));
 
   async function save() {
@@ -717,8 +745,8 @@ function UserModal({ item, isSelf, onClose, onSaved, onError }: {
       onError("L'email et le nom sont requis");
       return;
     }
-    if (!item && f.password.length < 6) {
-      onError("Le mot de passe initial doit contenir au moins 6 caractères");
+    if (!item && f.password && f.password.length < 6) {
+      onError("Le mot de passe initial doit contenir au moins 6 caractères (ou laissez-le vide et invitez la personne)");
       return;
     }
     try {
@@ -733,7 +761,21 @@ function UserModal({ item, isSelf, onClose, onSaved, onError }: {
           await api.put(`/auth/users/${item.id}/voie-postale`,
             postale ? { postale, recue_le: recueLe, en_assemblee: enAg } : { postale });
         }
-      } else await api.post("/auth/users", payload);
+      } else {
+        const cree = await api.post<User>("/auth/users", payload);
+        if (inviter && !f.password) {
+          try {
+            await api.post(`/auth/users/${cree.id}/invitation`);
+            onSaved(`Compte créé et invitation envoyée à ${cree.email}. Pour un envoi postal : « 📄 Courrier » dans la liste.`);
+          } catch (e) {
+            onSaved(`Compte créé, mais l'e-mail n'est pas parti (${e instanceof Error ? e.message : "erreur"}). `
+              + "Réessayez avec « ✉️ Inviter » ou imprimez le courrier (« 📄 Courrier »).");
+          }
+          return;
+        }
+        onSaved(f.password ? "" : "Compte créé. Invitez la personne avec « ✉️ Inviter » ou « 📄 Courrier ».");
+        return;
+      }
       onSaved();
     } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
   }
@@ -787,8 +829,18 @@ function UserModal({ item, isSelf, onClose, onSaved, onError }: {
           Le copropriétaire peut modifier lui-même ces coordonnées (Réglages → Mes informations) ;
           les lots se règlent dans « Lots &amp; occupants ».
         </p>
+        {!item && (
+          <label className="flex items-start gap-2 text-sm text-slate-700">
+            <input type="checkbox" className="mt-1" checked={inviter && !f.password} disabled={!!f.password}
+              onChange={(e) => setInviter(e.target.checked)} />
+            <span>
+              Envoyer l'invitation par e-mail : un lien personnel (30 jours) pour choisir son mot de passe, avec les
+              explications. Un courrier PDF avec QR code est aussi disponible dans la liste des comptes.
+            </span>
+          </label>
+        )}
         <Input
-          label={item ? "Nouveau mot de passe (laisser vide pour conserver)" : "Mot de passe initial"}
+          label={item ? "Nouveau mot de passe (laisser vide pour conserver)" : "Mot de passe initial (facultatif : sinon, la personne le choisit grâce à l'invitation)"}
           type="password"
           value={f.password}
           onChange={(e) => set("password", e.target.value)}

@@ -56,7 +56,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     clearToken();
     // Ne pas recharger si on est déjà sur la page de login (évite la boucle
     // de rechargement quand /auth/me répond 401 sans session).
-    if (!window.location.pathname.startsWith("/login")) {
+    if (!window.location.pathname.startsWith("/login") && !window.location.pathname.startsWith("/activation/")) {
       window.location.href = "/login";
     }
     throw new Error("Non authentifié");

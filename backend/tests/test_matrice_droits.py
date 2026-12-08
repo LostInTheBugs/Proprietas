@@ -37,6 +37,7 @@ PUBLIQUES = {
     ("POST", "/api/auth/2fa/setup"), ("POST", "/api/auth/2fa/verify"),         # jeton d'enrôlement (2fa_setup)
     ("GET", "/api/ag/confirmation/{jeton}"), ("POST", "/api/ag/confirmation/{jeton}"),
     ("GET", "/api/ag/confirmation/{jeton}/pouvoir"),                           # lien personnel de l'e-mail
+    ("GET", "/api/auth/activation/{jeton}"), ("POST", "/api/auth/activation"),  # invitation d'accès (jeton)
     ("GET", "/api/drive/google/retour"),                                       # retour OAuth (state signé)
     ("GET", "/api/metrics"),                                                   # jeton COPRO_METRICS_TOKEN (404 sans)
     ("GET", "/api/majorites"), ("GET", "/api/travaux/categories"), ("GET", "/api/travaux/statuts"),

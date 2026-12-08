@@ -18,6 +18,8 @@ export interface User {
   dernier_echec_at?: string | null;
   bloque?: "" | "temporaire" | "definitif";
   bloque_jusqua?: string | null;
+  jamais_connecte?: boolean;           // invitation d'accès possible
+  derniere_invitation?: string | null;
 }
 
 export interface Copro {

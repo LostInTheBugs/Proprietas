@@ -18,9 +18,10 @@ from app.models.lot import Lot
 from app.models.recouvrement import ActeRecouvrement
 from app.models.relance import Relance
 from app.models.invitation import Invitation
+from app.services import invitations_acces
 from app.routes.copro import get_or_create_copro
 from app.core.scoping import get_owned
-from app.schemas import (RegisterRequest, LoginRequest, LoginResponse, TokenResponse,
+from app.schemas import (ActivationIn, RegisterRequest, LoginRequest, LoginResponse, TokenResponse,
                          UserOut, UserCreate, UserUpdate, CoproCreate, ThemeIn, ProfilIn,
                          VoiePostaleIn)
 from app.core.rate_limit import check_login_allowed, record_failure, clear_failures
@@ -254,7 +255,8 @@ def create_user(req: UserCreate, request: Request, db: Session = Depends(get_db)
     copro = get_or_create_copro(db, user)
     new_user = User(
         email=email,
-        password_hash=hash_password(req.password),
+        # Sans mot de passe : compte à activer par une invitation d'accès (services/invitations_acces.py).
+        password_hash=hash_password(req.password) if req.password else invitations_acces.HASH_INACTIF,
         prenom=req.prenom.strip(),
         nom=req.nom.strip(),
         role=req.role,
@@ -270,6 +272,60 @@ def create_user(req: UserCreate, request: Request, db: Session = Depends(get_db)
                       detail=f"{new_user.email} ({new_user.role})", request=request)
     db.commit()
     return new_user
+
+
+def _compte_de_ma_copro(db: Session, syndic: User, user_id: int):
+    copro = get_or_create_copro(db, syndic)
+    cible = (db.query(User).join(UserCopro, UserCopro.user_id == User.id)
+             .filter(User.id == user_id, UserCopro.copropriete_id == copro.id).first())
+    if cible is None:
+        raise HTTPException(404, "Utilisateur introuvable")
+    return copro, cible
+
+
+def _base(copro, request: Request) -> str:
+    from app.services.emailer import adresse_publique
+    return (adresse_publique(copro) or str(request.base_url)).rstrip("/")
+
+
+@router.post("/users/{user_id}/invitation")
+def inviter_par_email(user_id: int, request: Request, db: Session = Depends(get_db),
+                      syndic: User = Depends(require_syndic)):
+    """Envoie l'invitation d'accès par e-mail (lien d'activation, 30 jours) ; 409 si le compte s'est déjà connecté."""
+    copro, cible = _compte_de_ma_copro(db, syndic, user_id)
+    return invitations_acces.envoyer_email(db, copro, cible, syndic, _base(copro, request), request=request)
+
+
+@router.get("/users/{user_id}/invitation.pdf")
+def inviter_par_courrier(user_id: int, request: Request, db: Session = Depends(get_db),
+                         syndic: User = Depends(require_syndic)):
+    """Courrier d'invitation (PDF) avec le QR code du lien d'activation ; 409 si le compte s'est déjà connecté."""
+    from app.services.invitations_acces_pdf import courrier_pdf
+    copro, cible = _compte_de_ma_copro(db, syndic, user_id)
+    base = _base(copro, request)
+    jeton, inv = invitations_acces.creer(db, cible, "courrier", syndic)
+    signature = syndic.nom_complet or syndic.nom
+    url = invitations_acces.lien(base, jeton)
+    salut, paragraphes = invitations_acces.texte(copro, cible, signature, url, base, inv.expire_le)
+    pdf = courrier_pdf(copro, cible, salut, paragraphes, url, signature, date.today())
+    audit.enregistrer(db, "invitation_acces_imprimee", user=syndic, copro_id=copro.id, request=request,
+                      detail=f"{cible.email} (courrier, jusqu'au {inv.expire_le:%d/%m/%Y})")
+    db.commit()
+    return Response(pdf.getvalue(), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="invitation-{cible.id}.pdf"'})
+
+
+@router.get("/activation/{jeton}")
+def lire_activation(jeton: str, db: Session = Depends(get_db)):
+    """Page publique d'activation : à qui est destiné le lien (404 inconnu, 410 déjà servi ou expiré)."""
+    return invitations_acces.lire(db, jeton)
+
+
+@router.post("/activation")
+def activer_compte(req: ActivationIn, request: Request, db: Session = Depends(get_db)):
+    """Choix du mot de passe par l'invité ; il se connecte ensuite normalement."""
+    invitations_acces.activer(db, req.jeton, req.mot_de_passe, request=request)
+    return {"ok": True}
 
 
 @router.put("/me", response_model=UserOut)
@@ -411,6 +467,10 @@ def delete_user(user_id: int, request: Request, db: Session = Depends(get_db), c
         {"personne_id": None}, synchronize_session=False)
     db.query(Invitation).filter(Invitation.personne_id == user.id).update(
         {"personne_id": None}, synchronize_session=False)
+    from app.models.invitation_acces import InvitationAcces
+    db.query(InvitationAcces).filter(InvitationAcces.user_id == user.id).delete(synchronize_session=False)
+    db.query(InvitationAcces).filter(InvitationAcces.cree_par_id == user.id).update(
+        {InvitationAcces.cree_par_id: None}, synchronize_session=False)
     audit.enregistrer(db, "user_deleted", user=current, copro_id=copro.id,
                       detail=f"{user.email} ({user.role})", request=request)
     db.delete(user)
