@@ -1,3 +1,7 @@
+## 2026.12.015 — 2026-12-08
+
+- Invitation d'accès : à la création d'un compte ou plus tard, lien d'activation envoyé par e-mail avec les explications, ou courrier PDF avec QR code ; l'invité choisit son mot de passe (30 jours, une seule fois).
+
 ## 2026.12.014 — 2026-12-08
 
 - Charges récupérables : détail des dépenses de chaque nature de charges, d'un clic sur la ligne.
