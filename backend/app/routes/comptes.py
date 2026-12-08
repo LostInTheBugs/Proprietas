@@ -19,7 +19,7 @@ from app.schemas import (
     AvancePersonneOut, FactureAPayerOut, PayerIn,
     MouvementsGroupeIn,
     ExerciceIn, ExerciceOut, BudgetLineIn, BudgetLineOut,
-    AppelIn, AppelOut, AppelLotOut, MouvementIn, MouvementOut, RecapOut, EtatDateLot,
+    AppelIn, AppelOut, AppelLotOut, ComptesParAnneeOut, MouvementIn, MouvementOut, RecapOut, EtatDateLot,
     RegularisationIn, RegularisationOut, ReclasserIn, EnsembleSolde,
 )
 from app.core import audit
@@ -496,6 +496,19 @@ def delete_mouvement(mouvement_id: int, db: Session = Depends(get_db), user: Use
     db.delete(m)
     db.commit()
     return {"ok": True}
+
+
+# ---------- Compte de chaque copropriétaire, année par année ----------
+@router.get("/comptes-par-annee", response_model=ComptesParAnneeOut)
+def comptes_par_annee(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Appelé, payé, solde et non appelé (estimé) de chaque copropriétaire par exercice ; le syndic voit tout le
+    monde, un copropriétaire seulement sa ligne (services/comptes_par_annee.py)."""
+    from app.services import comptes_par_annee as service
+    copro = get_or_create_copro(db, user)
+    d = service.calcul(db, copro.id)
+    if user.role != "syndic":
+        d["lignes"] = [l for l in d["lignes"] if l["personne_id"] == user.id]
+    return d
 
 
 # ---------- Récapitulatif (dashboard) ----------
