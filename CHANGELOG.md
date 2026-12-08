@@ -1,3 +1,7 @@
+## 2026.12.014 — 2026-12-08
+
+- Charges récupérables : détail des dépenses de chaque nature de charges, d'un clic sur la ligne.
+
 ## 2026.12.013 — 2026-12-08
 
 - Charges récupérables sur le locataire (décret n° 87-713) : taux récupérable par dépense (par défaut selon la catégorie), décompte annuel par copropriétaire au tableau de bord et PDF à remettre au locataire.
