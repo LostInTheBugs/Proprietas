@@ -1,3 +1,7 @@
+## 2026.12.012 — 2026-12-08
+
+- Comptes par année : tableau lisible (colonnes alignées, « doit » / « crédit »), fiches sur téléphone.
+
 ## 2026.12.011 — 2026-12-08
 
 - Comptes par année : au tableau de bord, appelé, payé, solde (dette ou crédit) et non appelé estimé de chaque copropriétaire, pour une année seule ou en cumul jusqu'à l'année choisie.
