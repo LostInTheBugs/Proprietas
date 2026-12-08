@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api } from "../api";
 import { fmtDate, fmtEUR } from "../types";
 import { Card } from "./ui";
@@ -18,7 +18,8 @@ export function ChargesRecuperables({ syndic }: { syndic: boolean }) {
   const [annee, setAnnee] = useState<number | null>(null);
   const [d, setD] = useState<Donnees | null>(null);
   const [choix, setChoix] = useState(0);
-  const [detail, setDetail] = useState(false);
+  // Natures de charges dépliées (détail de leurs dépenses).
+  const [ouvertes, setOuvertes] = useState<Set<string>>(new Set());
   useEffect(() => {
     const cible = annee ?? new Date().getFullYear() - 1;           // par défaut : l'année écoulée
     api.get<Donnees>(`/charges-recuperables?annee=${cible}`).then((x) => {
@@ -32,6 +33,12 @@ export function ChargesRecuperables({ syndic }: { syndic: boolean }) {
   }, [annee]);
   if (!d || d.lignes.length === 0) return null;
   const l = d.lignes[Math.min(choix, d.lignes.length - 1)];
+  const tout = l.categories.length > 0 && l.categories.every((c) => ouvertes.has(c.categorie));
+  const basculer = (cat: string) => setOuvertes((o) => {
+    const n = new Set(o);
+    if (n.has(cat)) n.delete(cat); else n.add(cat);
+    return n;
+  });
 
   return (
     <Card title={syndic ? "Charges récupérables sur les locataires" : "Mes charges récupérables sur mon locataire"}>
@@ -74,32 +81,47 @@ export function ChargesRecuperables({ syndic }: { syndic: boolean }) {
                 </tr>
               </thead>
               <tbody>
-                {l.categories.map((c) => (
-                  <tr key={c.categorie} className="border-b border-slate-100 last:border-0">
-                    <td className="py-2 pr-2 text-slate-700">{c.libelle}</td>
-                    <td className="whitespace-nowrap py-2 pl-3 text-right">{fmtEUR(c.total)}</td>
-                    <td className="whitespace-nowrap py-2 pl-3 text-right text-emerald-700">{c.recuperable ? fmtEUR(c.recuperable) : "—"}</td>
-                    <td className="hidden whitespace-nowrap sm:table-cell py-2 pl-3 text-right">{c.non_recuperable ? fmtEUR(c.non_recuperable) : "—"}</td>
-                  </tr>
-                ))}
+                {l.categories.map((c) => {
+                  const deps = l.depenses.filter((x) => x.categorie === c.categorie);
+                  const ouvert = ouvertes.has(c.categorie);
+                  return (
+                    <Fragment key={c.categorie}>
+                      <tr className="border-b border-slate-100">
+                        <td className="py-2 pr-2">
+                          <button type="button" onClick={() => basculer(c.categorie)} aria-expanded={ouvert}
+                            className="text-left text-slate-700 hover:text-indigo-600">
+                            <span className="inline-block w-4 text-slate-400">{ouvert ? "▾" : "▸"}</span>
+                            {c.libelle} <span className="text-xs text-slate-400">({deps.length})</span>
+                          </button>
+                        </td>
+                        <td className="whitespace-nowrap py-2 pl-3 text-right">{fmtEUR(c.total)}</td>
+                        <td className="whitespace-nowrap py-2 pl-3 text-right text-emerald-700">{c.recuperable ? fmtEUR(c.recuperable) : "—"}</td>
+                        <td className="hidden whitespace-nowrap py-2 pl-3 text-right sm:table-cell">{c.non_recuperable ? fmtEUR(c.non_recuperable) : "—"}</td>
+                      </tr>
+                      {ouvert && deps.map((x, k) => (
+                        <tr key={`${c.categorie}-${k}`} className="border-b border-slate-50 bg-slate-50/60 text-xs text-slate-600">
+                          <td className="py-1.5 pl-5 pr-2">
+                            {fmtDate(x.date)} · {x.libelle}
+                            {x.taux > 0 && x.taux < 100 && <span className="ml-1 text-slate-400">({x.taux} % récupérable)</span>}
+                          </td>
+                          <td className="whitespace-nowrap py-1.5 pl-3 text-right">{fmtEUR(x.quote_part)}</td>
+                          <td className="whitespace-nowrap py-1.5 pl-3 text-right text-emerald-700">{x.recuperable ? fmtEUR(x.recuperable) : "—"}</td>
+                          <td className="hidden whitespace-nowrap py-1.5 pl-3 text-right sm:table-cell">
+                            {Math.abs(x.quote_part - x.recuperable) >= 0.005 ? fmtEUR(x.quote_part - x.recuperable) : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>
-          <button type="button" onClick={() => setDetail(!detail)} className="mt-2 text-xs font-medium text-indigo-600 hover:underline">
-            {detail ? "Masquer le détail des dépenses" : `Voir le détail des ${l.depenses.length} dépenses`}
+          <button type="button" className="mt-2 text-xs font-medium text-indigo-600 hover:underline"
+            onClick={() => setOuvertes(tout ? new Set() : new Set(l.categories.map((c) => c.categorie)))}>
+            {tout ? "Masquer le détail des dépenses" : `Voir le détail des ${l.depenses.length} dépenses`}
           </button>
-          {detail && (
-            <ul className="mt-2 space-y-1 text-xs tabular-nums">
-              {l.depenses.map((x, i) => (
-                <li key={i} className="flex flex-wrap justify-between gap-x-3 border-b border-slate-50 py-1">
-                  <span className="text-slate-700">{fmtDate(x.date)} · {x.libelle}</span>
-                  <span className="text-slate-500">
-                    quote-part {fmtEUR(x.quote_part)} · {x.taux} % → <b className={x.recuperable ? "text-emerald-700" : ""}>{fmtEUR(x.recuperable)}</b>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <span className="ml-2 text-xs text-slate-400">ou cliquez sur une nature de charges</span>
         </>
       )}
       <p className="mt-3 text-xs leading-relaxed text-slate-500">
