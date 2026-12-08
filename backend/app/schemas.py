@@ -807,6 +807,28 @@ class ExerciceARegulariser(BaseModel):
     fonds_travaux_manquant: float = 0.0
 
 
+class CompteAnnee(BaseModel):
+    """Compte d'un copropriétaire sur un exercice (services/comptes_par_annee.py)."""
+    annee: int
+    appele: float = 0.0        # débit
+    paye: float = 0.0          # crédit
+    solde: float = 0.0         # appelé − payé : > 0 dette, < 0 crédit
+    non_appele: float = 0.0    # charges, travaux et fonds de travaux pas encore appelés (estimation)
+    estime: float = 0.0        # solde + non appelé
+
+
+class CompteCoproprietaire(BaseModel):
+    personne_id: Optional[int] = None
+    nom: str
+    lots: List[str] = []
+    annees: List[CompteAnnee] = []
+
+
+class ComptesParAnneeOut(BaseModel):
+    annees: List[int] = []
+    lignes: List[CompteCoproprietaire] = []
+
+
 class RecapOut(BaseModel):
     exercice_id: int
     annee: int

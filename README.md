@@ -54,6 +54,8 @@ se créer normalement depuis la page de connexion.
   encaissements / dépenses, solde par lot, quittances ; tant que des sommes ne sont pas appelées aux lots (charges
   non régularisées, travaux sans appel, cotisations au fonds de travaux), le tableau de bord et le recouvrement le
   signalent et montrent le **cumul estimé** de chaque lot
+- **Comptes par année** (tableau de bord) : pour chaque copropriétaire, appelé, payé, solde (dette ou crédit) et non
+  appelé estimé, pour une année seule ou en cumul jusqu'à l'année choisie ; un copropriétaire ne voit que le sien
 - **Charges spéciales** (loi du 10 juillet 1965, art. 10) : **clés de répartition** (bâtiment, escalier,
   ascenseur, garages…) avec leurs propres millièmes par lot (page Lots) ; une clé par ligne de budget et par
   dépense commune ; un appel de provisions se partage comme le budget, chaque part par sa clé (ou sur une
