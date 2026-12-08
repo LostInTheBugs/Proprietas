@@ -67,11 +67,10 @@ export function ComptesParAnnee({ syndic }: { syndic: boolean }) {
           <thead>
             <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
               <th className="pb-2 font-medium">Copropriétaire</th>
-              <th className="pb-2 text-right font-medium" title="Appels de fonds (charges et fonds de travaux)">Appelé</th>
-              <th className="pb-2 text-right font-medium" title="Paiements reçus">Payé</th>
-              <th className="pb-2 text-right font-medium" title="Appelé − payé : rouge = dette, vert = crédit">Solde</th>
-              {avecNonAppele && <th className="pb-2 text-right font-medium" title="Charges, travaux et fonds de travaux pas encore appelés (estimation)">Non appelé</th>}
-              {avecNonAppele && <th className="pb-2 text-right font-medium" title="Solde + non appelé (estimation)">Estimé</th>}
+              <th className="pb-2 text-right font-medium"
+                title="Ce qu'il aurait dû verser : appels de fonds, plus les sommes pas encore appelées (estimation)">Aurait dû verser</th>
+              <th className="pb-2 text-right font-medium" title="Paiements reçus">A versé</th>
+              <th className="pb-2 text-right font-medium" title="Aurait dû verser − a versé : rouge = doit, vert = en crédit">Reste</th>
             </tr>
           </thead>
           <tbody>
@@ -81,11 +80,16 @@ export function ComptesParAnnee({ syndic }: { syndic: boolean }) {
                   <span className="font-medium text-slate-800">{l.nom}</span>
                   <span className="block text-xs text-slate-500">lot{l.lots.length > 1 ? "s" : ""} {l.lots.join(", ")}</span>
                 </td>
-                <td className="py-2 text-right tabular-nums text-slate-600"><Montant v={v.appele} /></td>
-                <td className="py-2 text-right tabular-nums text-slate-600"><Montant v={v.paye} /></td>
-                <td className="py-2 text-right tabular-nums"><Montant v={v.solde} signe /></td>
-                {avecNonAppele && <td className="py-2 text-right tabular-nums text-slate-600"><Montant v={v.non_appele} /></td>}
-                {avecNonAppele && <td className="py-2 text-right tabular-nums"><Montant v={v.estime} signe /></td>}
+                <td className="py-2 text-right tabular-nums text-slate-700">
+                  <Montant v={v.appele + v.non_appele} />
+                  {avecNonAppele && Math.abs(v.non_appele) >= 0.005 && (
+                    <span className="block text-xs text-slate-500">
+                      appelé {fmtEUR(v.appele)} · non appelé {fmtEUR(v.non_appele)}
+                    </span>
+                  )}
+                </td>
+                <td className="py-2 text-right tabular-nums text-slate-700"><Montant v={v.paye} /></td>
+                <td className="py-2 text-right tabular-nums"><Montant v={v.estime} signe /></td>
               </tr>
             ))}
           </tbody>
@@ -93,21 +97,19 @@ export function ComptesParAnnee({ syndic }: { syndic: boolean }) {
             <tfoot>
               <tr className="border-t border-slate-200 text-xs font-medium text-slate-700">
                 <td className="pt-2">Total</td>
-                <td className="pt-2 text-right tabular-nums"><Montant v={total.appele} /></td>
+                <td className="pt-2 text-right tabular-nums"><Montant v={total.appele + total.non_appele} /></td>
                 <td className="pt-2 text-right tabular-nums"><Montant v={total.paye} /></td>
-                <td className="pt-2 text-right tabular-nums"><Montant v={total.solde} /></td>
-                {avecNonAppele && <td className="pt-2 text-right tabular-nums"><Montant v={total.non_appele} /></td>}
-                {avecNonAppele && <td className="pt-2 text-right tabular-nums"><Montant v={total.estime} /></td>}
+                <td className="pt-2 text-right tabular-nums"><Montant v={total.estime} /></td>
               </tr>
             </tfoot>
           )}
         </table>
       </div>
       <p className="mt-2 text-xs text-slate-500">
-        {cumul ? `Toutes les années jusqu'à ${annee} additionnées` : `Exercice ${annee} seul`} : appelé = appels de fonds
-        (charges et fonds de travaux ; la reprise de l'historique compte dans son année), payé = paiements reçus.
-        Solde rouge : dette ; vert : crédit.
-        {avecNonAppele && " « Non appelé » : charges, travaux et fonds de travaux pas encore appelés — une estimation, due seulement une fois appelée."}
+        {cumul ? `Toutes les années jusqu'à ${annee} additionnées` : `Exercice ${annee} seul`}. « Aurait dû verser » :
+        les appels de fonds (charges et fonds de travaux ; le solde repris de l'historique compte dans son année)
+        {avecNonAppele && ", plus sa part des charges, travaux et fonds de travaux pas encore appelés — une estimation, due seulement une fois appelée"}.
+        « Reste » : rouge, il doit ; vert, il est en crédit.
       </p>
     </Card>
   );
