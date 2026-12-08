@@ -10,6 +10,7 @@ import { FacturesAPayerCard } from "../components/FacturesAPayer";
 import { MandatsAlerte } from "../components/Mandats";
 import { SoldesARegulariser } from "../components/SoldesARegulariser";
 import { ComptesParAnnee } from "../components/ComptesParAnnee";
+import { ChargesRecuperables } from "../components/ChargesRecuperables";
 
 const MOIS_COURTS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
@@ -399,6 +400,8 @@ export default function Dashboard() {
       </div>
 
       <ComptesParAnnee syndic={isSyndic} />
+
+      <ChargesRecuperables syndic={isSyndic} />
 
       {recap.appels_en_cours > 0 && (
         <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">

@@ -705,6 +705,15 @@ class MouvementIn(BaseModel):
     a_payer: bool = False
     echeance: Optional[date] = None
     cle_id: Optional[int] = None          # dépense commune : clé de répartition ; None : charges générales
+    # Part récupérable sur le locataire (0 à 100 %) ; None : taux de la catégorie (services/charges_recuperables.py).
+    recuperable_pct: Optional[float] = None
+
+    @field_validator("recuperable_pct")
+    @classmethod
+    def _pct(cls, v):
+        if v is not None and not 0 <= v <= 100:
+            raise ValueError("La part récupérable est un pourcentage entre 0 et 100")
+        return v
 
 
 class ReclasserIn(BaseModel):
@@ -805,6 +814,42 @@ class ExerciceARegulariser(BaseModel):
     fonds_travaux_du: float = 0.0
     fonds_travaux_appele: float = 0.0
     fonds_travaux_manquant: float = 0.0
+
+
+class ChargeCategorie(BaseModel):
+    categorie: str
+    libelle: str
+    total: float = 0.0
+    recuperable: float = 0.0
+    non_recuperable: float = 0.0
+
+
+class ChargeDepense(BaseModel):
+    date: date
+    libelle: str
+    categorie: str
+    taux: float = 0.0
+    total_depense: float = 0.0
+    quote_part: float = 0.0
+    recuperable: float = 0.0
+
+
+class ChargesCoproprietaire(BaseModel):
+    personne_id: Optional[int] = None
+    nom: str
+    lots: List[str] = []
+    categories: List[ChargeCategorie] = []
+    depenses: List[ChargeDepense] = []
+    total: float = 0.0
+    recuperable: float = 0.0
+    non_recuperable: float = 0.0
+
+
+class ChargesRecuperablesOut(BaseModel):
+    """Charges récupérables sur le locataire, par copropriétaire, pour un exercice (décret n° 87-713)."""
+    annee: int
+    annees: List[int] = []
+    lignes: List[ChargesCoproprietaire] = []
 
 
 class CompteAnnee(BaseModel):

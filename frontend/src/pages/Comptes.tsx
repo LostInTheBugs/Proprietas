@@ -645,6 +645,8 @@ function MouvementModal({ exId, exercices, lots, contrats, documents, comptes, c
     initial?.a_payer ? "a_payer" : initial?.avance_par_id != null ? String(initial.avance_par_id) : "");
   const [echeance, setEcheance] = useState(initial?.echeance ?? "");
   const [cleId, setCleId] = useState(initial?.cle_id != null ? String(initial.cle_id) : "");
+  // Part récupérable sur le locataire (décret n° 87-713) : vide = taux de la catégorie.
+  const [recup, setRecup] = useState(initial?.recuperable_pct != null ? String(initial.recuperable_pct) : "");
   const aPayer = type === "depense" && avanceParId === "a_payer";
   // Remboursement ou déduction d'une avance (créés depuis « Avances à régler ») : la personne ne se change pas ici.
   const reglementAvance = !!initial?.avance_par_id && (initial.type === "encaissement" || initial.categorie === "avance");
@@ -668,6 +670,7 @@ function MouvementModal({ exId, exercices, lots, contrats, documents, comptes, c
         a_payer: aPayer,
         cle_id: type === "depense" && lotId === "" && categorie !== "avance" && cleId !== "" ? Number(cleId) : null,
         echeance: aPayer && echeance ? echeance : null,
+        recuperable_pct: type === "depense" && recup !== "" ? Number(recup) : null,
       };
       if (initial) await api.put(`/mouvements/${initial.id}`, corps);
       else await api.post(`/exercices/${exerciceId}/mouvements`, corps);
@@ -761,6 +764,17 @@ function MouvementModal({ exId, exercices, lots, contrats, documents, comptes, c
           <Select label="Répartition" value={cleId} onChange={(e) => setCleId(e.target.value)}>
             <OptionsCles cles={cles} />
           </Select>
+        )}
+        {type === "depense" && !["avance", "fonds_travaux"].includes(categorie) && (
+          <div>
+            <Input label="Récupérable sur le locataire (%)" type="number" min={0} max={100} step="1" value={recup}
+              onChange={(e) => setRecup(e.target.value)}
+              placeholder={`taux de la catégorie : ${["energie", "entretien"].includes(categorie) ? 100 : 0} %`} />
+            <p className="mt-1 text-xs text-slate-500">
+              Laissez vide pour le taux de la catégorie (énergie et entretien 100 %, le reste 0 %). Ex. contrat
+              d'ascenseur : une partie seulement est récupérable (décret n° 87-713).
+            </p>
+          </div>
         )}
         <div className="grid grid-cols-2 gap-3">
           <Select label="Contrat" value={contratId} onChange={(e) => setContratId(e.target.value)}>

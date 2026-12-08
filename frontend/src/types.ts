@@ -191,6 +191,7 @@ export interface Mouvement {
   hors_banque?: boolean;        // n'est pas passé par le compte bancaire de la copropriété
   // Facture à payer : pas encore réglée (échéance facultative) ; réglée plus tard : date du paiement
   cle_id?: number | null;       // dépense commune : clé de répartition
+  recuperable_pct?: number | null;   // part récupérable sur le locataire (%) ; null : taux de la catégorie
   cle_nom?: string;
   a_payer?: boolean;
   echeance?: string | null;
