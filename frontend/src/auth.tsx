@@ -16,7 +16,8 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   function charger() {
     // Sur la page de connexion, inutile d'appeler /auth/me (401 systématique) :
     // le login recharge la page en entier après avoir posé le cookie de session.
-    if (window.location.pathname.startsWith("/login")) {
+    // Page publique d'activation d'un compte invité : pas de session non plus.
+    if (window.location.pathname.startsWith("/login") || window.location.pathname.startsWith("/activation/")) {
       setPret(true);
       return;
     }

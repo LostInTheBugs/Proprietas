@@ -115,7 +115,7 @@ EXCLUES = {
               "copropriete_id", "echecs_connexion", "dernier_echec_at", "bloque_jusqua", "bloque_definitif_le"},
 }
 # Tables des anciennes sauvegardes, supprimées depuis : leurs clés étrangères sont mises à NULL à l'import.
-TABLES_IGNOREES = {"personnes"}
+TABLES_IGNOREES = {"personnes", "invitations_acces"}   # invitations : liens jetables, pas restaurés
 # Colonnes des anciennes sauvegardes, supprimées depuis : ignorées sans avertissement.
 COLONNES_SUPPRIMEES = {"lots.occupant_id", "users.personne_id"}
 

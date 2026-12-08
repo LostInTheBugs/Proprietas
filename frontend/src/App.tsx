@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router";
 import { useUser } from "./auth";
 import { UserProvider } from "./auth";
 import Login from "./pages/Login";
+import Activation from "./pages/Activation";
 import Layout from "./pages/Layout";
 import Dashboard from "./pages/Dashboard";
 import Lots from "./pages/Lots";
@@ -45,6 +46,7 @@ export default function App() {
     <UserProvider>
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/activation/:jeton" element={<Activation />} />
         <Route
           path="/"
           element={

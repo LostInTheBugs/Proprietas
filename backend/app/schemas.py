@@ -99,6 +99,9 @@ class UserOut(BaseModel):
     dernier_echec_at: Optional[datetime] = None
     bloque: str = ""                       # "" | temporaire | definitif (propriété du modèle User)
     bloque_jusqua: Optional[datetime] = None
+    # Invitation d'accès (services/invitations_acces.py) : jamais connecté, dernière invitation.
+    jamais_connecte: bool = False
+    derniere_invitation: Optional[datetime] = None
 
     @field_validator("prenom", "adresse", "telephone", mode="before")
     @classmethod
@@ -126,7 +129,8 @@ class ThemeIn(BaseModel):
 
 class UserCreate(BaseModel):
     email: str
-    password: str
+    # Facultatif : sans mot de passe, le compte s'active par une invitation d'accès (services/invitations_acces.py).
+    password: Optional[str] = None
     nom: str
     prenom: str = ""
     role: str = "membre"
@@ -154,8 +158,23 @@ class UserCreate(BaseModel):
     @field_validator("password")
     @classmethod
     def _mdp_ok(cls, v):
-        if len(v or "") < 6:
+        if v in (None, ""):
+            return None
+        if len(v) < 6:
             raise ValueError("mot de passe trop court (6 caractères minimum)")
+        return v
+
+
+class ActivationIn(BaseModel):
+    """Activation d'un compte invité : le jeton du lien et le mot de passe choisi."""
+    jeton: str
+    mot_de_passe: str
+
+    @field_validator("mot_de_passe")
+    @classmethod
+    def _mdp_ok(cls, v):
+        if len(v or "") < 8:
+            raise ValueError("Choisissez un mot de passe d'au moins 8 caractères")
         return v
 
 

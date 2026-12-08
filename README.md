@@ -172,6 +172,9 @@ se créer normalement depuis la page de connexion.
   téléphone, adresse, rôle, mot de passe) ; chacun modifie ses propres coordonnées
   (Réglages → Mes informations) et déclare l'occupation de ses lots (Mes lots) ;
   suppression confirmée et tracée, historique conservé (relances / convocations / actes)
+- **Invitation d'accès** : à la création d'un compte (ou plus tard, tant qu'il ne s'est jamais connecté), le syndic
+  envoie par e-mail un lien personnel d'activation (30 jours, une seule fois) avec les explications, ou imprime le
+  **courrier PDF avec QR code** ; l'invité choisit lui-même son mot de passe
 - **Rôle copropriétaire (consultation)** : les jetons d'écriture (copropriété, fonds de
   travaux, emails, relances, comptes utilisateurs, recouvrement, sécurité) sont refusés
   par l'API ; les écrans correspondants sont masqués — le copropriétaire consulte la

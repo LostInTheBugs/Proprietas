@@ -71,6 +71,21 @@ class User(Base):
         return bool(self.totp_enabled)
 
     @property
+    def jamais_connecte(self) -> bool:
+        """Aucune connexion réussie : le compte peut recevoir une invitation d'accès (services/invitations_acces.py)."""
+        return self.last_login_at is None
+
+    @property
+    def derniere_invitation(self):
+        """Date de la dernière invitation d'accès envoyée ou imprimée (None : jamais)."""
+        from sqlalchemy import func
+        from sqlalchemy.orm import object_session
+        from app.models.invitation_acces import InvitationAcces
+        s = object_session(self)
+        return None if s is None else s.query(func.max(InvitationAcces.cree_le)).filter(
+            InvitationAcces.user_id == self.id).scalar()
+
+    @property
     def bloque(self) -> str:
         """« definitif », « temporaire » (blocage en cours) ou « » (vue Pydantic UserOut)."""
         from datetime import datetime
