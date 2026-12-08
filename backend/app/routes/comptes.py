@@ -1,5 +1,5 @@
 from datetime import date
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_syndic
@@ -19,7 +19,7 @@ from app.schemas import (
     AvancePersonneOut, FactureAPayerOut, PayerIn,
     MouvementsGroupeIn,
     ExerciceIn, ExerciceOut, BudgetLineIn, BudgetLineOut,
-    AppelIn, AppelOut, AppelLotOut, ComptesParAnneeOut, MouvementIn, MouvementOut, RecapOut, EtatDateLot,
+    AppelIn, AppelOut, AppelLotOut, ChargesRecuperablesOut, ComptesParAnneeOut, MouvementIn, MouvementOut, RecapOut, EtatDateLot,
     RegularisationIn, RegularisationOut, ReclasserIn, EnsembleSolde,
 )
 from app.core import audit
@@ -509,6 +509,39 @@ def comptes_par_annee(db: Session = Depends(get_db), user: User = Depends(get_cu
     if user.role != "syndic":
         d["lignes"] = [l for l in d["lignes"] if l["personne_id"] == user.id]
     return d
+
+
+# ---------- Charges récupérables sur le locataire (décret n° 87-713) ----------
+def _charges_recuperables(db: Session, user: User, annee: int) -> tuple:
+    from app.services import charges_recuperables
+    copro = get_or_create_copro(db, user)
+    d = charges_recuperables.calcul(db, copro.id, annee)
+    if user.role != "syndic":
+        d["lignes"] = [l for l in d["lignes"] if l["personne_id"] == user.id]
+    return copro, d
+
+
+@router.get("/charges-recuperables", response_model=ChargesRecuperablesOut)
+def charges_recuperables_annee(annee: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Part récupérable et non récupérable des charges de l'exercice `annee`, par copropriétaire ; le syndic voit tout
+    le monde, un copropriétaire seulement lui-même (services/charges_recuperables.py)."""
+    return _charges_recuperables(db, user, annee)[1]
+
+
+@router.get("/charges-recuperables/pdf")
+def charges_recuperables_pdf(annee: int, personne_id: int, db: Session = Depends(get_db),
+                             user: User = Depends(get_current_user)):
+    """Décompte des charges récupérables d'un copropriétaire, à remettre à son locataire (PDF)."""
+    from app.services.charges_recuperables_pdf import decompte_pdf
+    if user.role != "syndic" and personne_id != user.id:
+        raise HTTPException(403, "Vous ne pouvez télécharger que votre propre décompte.")
+    copro, d = _charges_recuperables(db, user, annee)
+    ligne = next((l for l in d["lignes"] if l["personne_id"] == personne_id), None)
+    if ligne is None:
+        raise HTTPException(404, "Aucun lot de ce copropriétaire dans la copropriété.")
+    nom = f"charges-recuperables-{annee}-lot-{'-'.join(ligne['lots'])}.pdf"
+    return Response(decompte_pdf(copro, annee, ligne).getvalue(), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{nom}"'})
 
 
 # ---------- Récapitulatif (dashboard) ----------

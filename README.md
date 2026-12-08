@@ -57,6 +57,10 @@ se créer normalement depuis la page de connexion.
 - **Comptes par année** (tableau de bord) : pour chaque copropriétaire, ce qu'il aurait dû verser (appels, plus les
   sommes pas encore appelées, estimées), ce qu'il a versé et le reste (dette ou crédit), pour une année seule ou en
   cumul jusqu'à l'année choisie ; un copropriétaire ne voit que le sien
+- **Charges récupérables sur le locataire** (décret n° 87-713) : chaque dépense a un taux récupérable (par défaut
+  celui de sa catégorie : énergie et entretien 100 %, le reste 0 % ; modifiable dépense par dépense) ; par
+  copropriétaire et par année, part récupérable et non récupérable de ses charges, et **décompte PDF** à remettre au
+  locataire
 - **Charges spéciales** (loi du 10 juillet 1965, art. 10) : **clés de répartition** (bâtiment, escalier,
   ascenseur, garages…) avec leurs propres millièmes par lot (page Lots) ; une clé par ligne de budget et par
   dépense commune ; un appel de provisions se partage comme le budget, chaque part par sa clé (ou sur une

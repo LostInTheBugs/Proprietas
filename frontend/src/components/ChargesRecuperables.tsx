@@ -1,0 +1,113 @@
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { fmtDate, fmtEUR } from "../types";
+import { Card } from "./ui";
+
+/** Charges récupérables sur le locataire (décret n° 87-713 ; demande de Fred, 08/12/2026) : pour une année, la part
+ *  des charges d'un copropriétaire qu'il peut refacturer à son locataire, et le décompte PDF à lui remettre. */
+
+interface Categorie { categorie: string; libelle: string; total: number; recuperable: number; non_recuperable: number }
+interface Depense { date: string; libelle: string; categorie: string; taux: number; total_depense: number; quote_part: number; recuperable: number }
+interface Ligne {
+  personne_id: number | null; nom: string; lots: string[]; categories: Categorie[]; depenses: Depense[];
+  total: number; recuperable: number; non_recuperable: number;
+}
+interface Donnees { annee: number; annees: number[]; lignes: Ligne[] }
+
+export function ChargesRecuperables({ syndic }: { syndic: boolean }) {
+  const [annee, setAnnee] = useState<number | null>(null);
+  const [d, setD] = useState<Donnees | null>(null);
+  const [choix, setChoix] = useState(0);
+  const [detail, setDetail] = useState(false);
+  useEffect(() => {
+    const cible = annee ?? new Date().getFullYear() - 1;           // par défaut : l'année écoulée
+    api.get<Donnees>(`/charges-recuperables?annee=${cible}`).then((x) => {
+      if (annee === null && x.annees.length && !x.annees.includes(cible)) {
+        setAnnee(x.annees[x.annees.length - 1]);
+        return;
+      }
+      setD(x);
+      setAnnee(cible);
+    }).catch(() => {});
+  }, [annee]);
+  if (!d || d.lignes.length === 0) return null;
+  const l = d.lignes[Math.min(choix, d.lignes.length - 1)];
+
+  return (
+    <Card title={syndic ? "Charges récupérables sur les locataires" : "Mes charges récupérables sur mon locataire"}>
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+        <select value={d.annee} onChange={(e) => setAnnee(Number(e.target.value))} aria-label="Année"
+          className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-slate-700">
+          {d.annees.map((y) => <option key={y} value={y}>{y}</option>)}
+        </select>
+        {d.lignes.length > 1 && (
+          <select value={choix} onChange={(e) => setChoix(Number(e.target.value))} aria-label="Copropriétaire"
+            className="min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-slate-700">
+            {d.lignes.map((x, i) => <option key={i} value={i}>{x.nom} — lot{x.lots.length > 1 ? "s" : ""} {x.lots.join(", ")}</option>)}
+          </select>
+        )}
+        {l.personne_id !== null && l.total > 0 && (
+          <a href={`/api/charges-recuperables/pdf?annee=${d.annee}&personne_id=${l.personne_id}`}
+            className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700">
+            📄 Décompte pour le locataire (PDF)
+          </a>
+        )}
+      </div>
+
+      {l.total === 0 ? (
+        <p className="text-sm text-slate-500">Aucune charge enregistrée pour {d.annee}.</p>
+      ) : (
+        <>
+          <div className="mb-3 grid grid-cols-3 gap-2 text-center text-sm tabular-nums">
+            <div className="rounded-lg bg-slate-50 p-2"><p className="text-xs text-slate-500">Charges {d.annee}</p><p className="font-semibold">{fmtEUR(l.total)}</p></div>
+            <div className="rounded-lg bg-emerald-50 p-2"><p className="text-xs text-emerald-700">Récupérables</p><p className="font-semibold text-emerald-700">{fmtEUR(l.recuperable)}</p></div>
+            <div className="rounded-lg bg-slate-50 p-2"><p className="text-xs text-slate-500">Non récupérables</p><p className="font-semibold">{fmtEUR(l.non_recuperable)}</p></div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm tabular-nums">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs text-slate-500">
+                  <th className="pb-2 text-left font-medium">Nature</th>
+                  <th className="whitespace-nowrap pb-2 pl-3 text-right font-medium">Quote-part</th>
+                  <th className="whitespace-nowrap pb-2 pl-3 text-right font-medium">Récupérable</th>
+                  <th className="hidden whitespace-nowrap sm:table-cell pb-2 pl-3 text-right font-medium">Non récupérable</th>
+                </tr>
+              </thead>
+              <tbody>
+                {l.categories.map((c) => (
+                  <tr key={c.categorie} className="border-b border-slate-100 last:border-0">
+                    <td className="py-2 pr-2 text-slate-700">{c.libelle}</td>
+                    <td className="whitespace-nowrap py-2 pl-3 text-right">{fmtEUR(c.total)}</td>
+                    <td className="whitespace-nowrap py-2 pl-3 text-right text-emerald-700">{c.recuperable ? fmtEUR(c.recuperable) : "—"}</td>
+                    <td className="hidden whitespace-nowrap sm:table-cell py-2 pl-3 text-right">{c.non_recuperable ? fmtEUR(c.non_recuperable) : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <button type="button" onClick={() => setDetail(!detail)} className="mt-2 text-xs font-medium text-indigo-600 hover:underline">
+            {detail ? "Masquer le détail des dépenses" : `Voir le détail des ${l.depenses.length} dépenses`}
+          </button>
+          {detail && (
+            <ul className="mt-2 space-y-1 text-xs tabular-nums">
+              {l.depenses.map((x, i) => (
+                <li key={i} className="flex flex-wrap justify-between gap-x-3 border-b border-slate-50 py-1">
+                  <span className="text-slate-700">{fmtDate(x.date)} · {x.libelle}</span>
+                  <span className="text-slate-500">
+                    quote-part {fmtEUR(x.quote_part)} · {x.taux} % → <b className={x.recuperable ? "text-emerald-700" : ""}>{fmtEUR(x.recuperable)}</b>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <p className="mt-3 text-xs leading-relaxed text-slate-500">
+        Le locataire ne rembourse que les charges de la liste du décret n° 87-713 du 26 août 1987 : eau, électricité,
+        chauffage et nettoyage des parties communes, entretien courant… jamais l'assurance de l'immeuble, les honoraires
+        du syndic ni les travaux. Le classement vient des dépenses saisies par le syndic (taux de la catégorie, ou
+        modifié dépense par dépense).
+      </p>
+    </Card>
+  );
+}

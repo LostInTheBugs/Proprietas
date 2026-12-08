@@ -31,6 +31,9 @@ class Mouvement(Base):
     # retient la banque. Rappels aux syndics 7 jours avant l'échéance et après elle.
     # Dépense commune répartie par une clé (charges spéciales, services/cles.py) ; NULL : charges générales.
     cle_id = Column(Integer, ForeignKey("cles_repartition.id"), nullable=True)
+    # Part récupérable sur le locataire, en % (décret n° 87-713) ; NULL : taux de la catégorie
+    # (services/charges_recuperables.py).
+    recuperable_pct = Column(Numeric(5, 2), nullable=True)
     a_payer = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     echeance = Column(Date, nullable=True)
     paye_le = Column(Date, nullable=True)
