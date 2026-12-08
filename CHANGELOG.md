@@ -1,3 +1,7 @@
+## 2026.12.011 — 2026-12-08
+
+- Comptes par année : au tableau de bord, appelé, payé, solde (dette ou crédit) et non appelé estimé de chaque copropriétaire, pour une année seule ou en cumul jusqu'à l'année choisie.
+
 ## 2026.12.010 — 2026-12-08
 
 - Sondage de dates : relance automatique, 48 h avant la date limite, des copropriétaires qui n'ont pas répondu (une fois par date limite, réarmée si elle est repoussée).
