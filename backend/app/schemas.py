@@ -982,6 +982,7 @@ class SondageResumeOut(BaseModel):
     statut: str = "ouvert"
     duree_minutes: int = 60
     debut_retenu: Optional[datetime] = None
+    hors_sondage: bool = False     # date fixée hors sondage (tâche 125)
 
 
 class SondageDebutOut(BaseModel):
@@ -1014,6 +1015,7 @@ class SondageOut(BaseModel):
     statut: str = "ouvert"
     duree_minutes: int = 60
     debut_retenu: Optional[datetime] = None
+    hors_sondage: bool = False     # date fixée hors sondage (tâche 125)
     propositions: List[SondagePropositionOut] = []
 
 
@@ -1057,6 +1059,11 @@ class ValidationDebutIn(BaseModel):
 
 class DateLimiteIn(BaseModel):
     date_limite: datetime
+
+
+class DateFixeIn(BaseModel):
+    """Date et heure de l'AG fixées hors sondage (tâche 125)."""
+    debut: datetime
 
 
 class DureeIn(BaseModel):

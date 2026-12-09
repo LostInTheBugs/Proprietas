@@ -37,6 +37,11 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
   const [limite, setLimite] = useState("");
   const [relancerApres, setRelancerApres] = useState(true);
   const [busyLimite, setBusyLimite] = useState(false);
+  // Retenir une autre heure dans une plage (tâche 125) et fixer la date hors du sondage.
+  const [autre, setAutre] = useState<{ id: number; heure: string } | null>(null);
+  const [busyAutre, setBusyAutre] = useState(false);
+  const [hors, setHors] = useState<{ date: string; heure: string } | null>(null);
+  const [busyHors, setBusyHors] = useState(false);
 
   const load = useCallback(async () => {
     if (!ag.sondage) { setSondage(null); return; }
@@ -111,6 +116,41 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
       onAgChanged();
     } catch (e) {
       onError(e instanceof Error ? e.message : "Erreur");
+    }
+  }
+
+  async function retenirAutre(p: SondageProposition) {
+    if (!autre || autre.id !== p.id || !autre.heure) return;
+    const debut = `${p.date.slice(0, 10)}T${autre.heure}:00`;
+    if (!confirm(`Retenir le début du ${fmtDateTime(debut)} dans la plage ${p.heure_debut}–${p.heure_fin} `
+      + `(AG de ${sondage?.duree_minutes} min) ? L'AG sera fixée à cette date et le sondage clos ; `
+      + "les copropriétaires ne pourront plus répondre.")) return;
+    setBusyAutre(true);
+    try {
+      await api.post(`/ag/${agId}/sondage/autre-debut`, { proposition_id: p.id, debut });
+      setAutre(null);
+      onAgChanged();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Erreur"); // 422 / 409 du serveur, tels quels
+    } finally {
+      setBusyAutre(false);
+    }
+  }
+
+  async function fixerHorsSondage() {
+    if (!hors || !hors.date || !hors.heure) return;
+    const debut = `${hors.date}T${hors.heure}:00`;
+    if (!confirm(`Fixer la date de l'AG au ${fmtDateTime(debut)} sans passer par le sondage ? `
+      + "Le sondage sera clos sans tenir compte des réponses, et les copropriétaires ne pourront plus répondre.")) return;
+    setBusyHors(true);
+    try {
+      await api.post(`/ag/${agId}/sondage/hors-sondage`, { debut });
+      setHors(null);
+      onAgChanged();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Erreur"); // 422 / 409 du serveur, tels quels
+    } finally {
+      setBusyHors(false);
     }
   }
 
@@ -224,7 +264,10 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
       <p className="text-xs text-slate-500">
         Réponses jusqu'au <b>{fmtDateTime(sondage.date_limite)}</b>. AG estimée à <b>{sondage.duree_minutes} min</b> :
         un début n'est possible que si l'AG tient entièrement dans la plage.
-        {clos && sondage.debut_retenu && <> Début retenu : <b>{fmtDateTime(sondage.debut_retenu)}</b> — l'AG est fixée à cette date.</>}
+        {clos && sondage.debut_retenu && (
+          <> Début retenu : <b>{fmtDateTime(sondage.debut_retenu)}</b>
+            {sondage.hors_sondage ? " — date fixée hors sondage." : " — l'AG est fixée à cette date."}</>
+        )}
         {!clos && limitePassee && " La date limite est passée : les réponses ne sont plus modifiables."}
         {!verrouille && " Indiquez vos intervalles de disponibilité (ex. 17h30-19h00)."}
       </p>
@@ -373,15 +416,23 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
                   AG de {sondage.duree_minutes} min
                 </span>
               </p>
-              {isSyndic && !clos && plagesModifiables && (
-                <div className="flex gap-1">
-                  <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={busyPlage}
-                    onClick={() => editerPlage(p)}>
-                    Modifier la plage
-                  </Button>
-                  <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={busyPlage}
-                    onClick={() => supprimerPlage(p)}>
-                    Supprimer
+              {isSyndic && !clos && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {plagesModifiables && (
+                    <>
+                      <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={busyPlage}
+                        onClick={() => editerPlage(p)}>
+                        Modifier la plage
+                      </Button>
+                      <Button variant="ghost" className="px-1.5 py-0.5 text-xs" disabled={busyPlage}
+                        onClick={() => supprimerPlage(p)}>
+                        Supprimer
+                      </Button>
+                    </>
+                  )}
+                  <Button variant="ghost" className="px-1.5 py-0.5 text-xs"
+                    onClick={() => setAutre({ id: p.id, heure: p.debuts[0] ? hm(p.debuts[0].debut) : p.heure_debut })}>
+                    Autre heure…
                   </Button>
                 </div>
               )}
@@ -427,6 +478,26 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
               </div>
             )}
 
+            {isSyndic && !clos && autre?.id === p.id && (
+              <form onSubmit={(e) => { e.preventDefault(); retenirAutre(p); }}
+                className="flex flex-wrap items-end gap-2 border-t border-slate-100 px-3 py-2">
+                <label className="text-sm">
+                  <span className="mb-1 block font-medium text-slate-600">
+                    Autre début ({p.heure_debut}–{p.heure_fin}, AG de {sondage.duree_minutes} min)
+                  </span>
+                  <input type="time" required value={autre.heure} min={p.heure_debut} max={p.heure_fin}
+                    onChange={(e) => setAutre({ id: p.id, heure: e.target.value })}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+                </label>
+                <Button type="submit" className="px-2.5 py-1.5 text-xs" disabled={busyAutre}>
+                  {busyAutre ? "Enregistrement…" : "Retenir cette heure"}
+                </Button>
+                <Button type="button" variant="ghost" className="px-2.5 py-1.5 text-xs" onClick={() => setAutre(null)}>
+                  Annuler
+                </Button>
+              </form>
+            )}
+
             {proprietaire && !verrouille && (
               <div className="space-y-2 border-t border-slate-100 px-3 py-2">
                 <p className="text-xs font-medium text-slate-600">Mes intervalles de disponibilité</p>
@@ -454,6 +525,43 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
           </div>
         );
       })}
+
+      {isSyndic && !clos && (
+        hors ? (
+          <form onSubmit={(e) => { e.preventDefault(); fixerHorsSondage(); }}
+            className="flex flex-wrap items-end gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+            <p className="text-xs text-amber-800">
+              Date fixée hors sondage (accord obtenu en direct) : le sondage sera clos et les copropriétaires ne
+              pourront plus répondre.
+            </p>
+            <label className="text-sm">
+              <span className="mb-1 block font-medium text-slate-600">Date de l'AG</span>
+              <input type="date" required value={hors.date}
+                onChange={(e) => setHors({ ...hors, date: e.target.value })}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+            </label>
+            <label className="text-sm">
+              <span className="mb-1 block font-medium text-slate-600">Heure</span>
+              <input type="time" required value={hors.heure}
+                onChange={(e) => setHors({ ...hors, heure: e.target.value })}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500" />
+            </label>
+            <Button type="submit" className="px-2.5 py-1.5 text-xs" disabled={busyHors}>
+              {busyHors ? "Enregistrement…" : "Fixer la date"}
+            </Button>
+            <Button type="button" variant="ghost" className="px-2.5 py-1.5 text-xs" onClick={() => setHors(null)}>
+              Annuler
+            </Button>
+          </form>
+        ) : (
+          <div>
+            <Button variant="ghost" className="px-1.5 py-0.5 text-xs text-slate-600"
+              onClick={() => setHors({ date: (sondage.propositions[0]?.date ?? "").slice(0, 10), heure: "18:30" })}>
+              Fixer la date sans le sondage…
+            </Button>
+          </div>
+        )
+      )}
 
       {proprietaire && !verrouille && (
         <div className="flex items-center gap-2">

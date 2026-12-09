@@ -45,6 +45,8 @@ class AgSondage(Base):
     # Durée estimée de l'AG, en minutes : une AG de cette durée doit tenir dans chaque plage proposée.
     duree_minutes = Column(Integer, nullable=False, default=60, server_default="60")
     debut_retenu = Column(DateTime, nullable=True)          # début d'AG retenu par le syndic (sondage clos)
+    # Tâche 125 : date fixée hors du sondage par le syndic (aucune plage ne la contient).
+    hors_sondage = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     cree_le = Column(DateTime, nullable=False, default=datetime.now)
     valide_le = Column(DateTime, nullable=True)
     # Suivi des e-mails du sondage (tâche 115) : date du dernier envoi de l'invitation, de la dernière relance

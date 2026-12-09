@@ -12,7 +12,9 @@ Règles retenues (décisions de Fred, tâche 113) :
 - le syndic retient n'importe quel début candidat : la date et l'heure de l'AG sont fixées, elle reste en
   « projet » ;
 - après validation, le sondage est clos ; le syndic ajoute, modifie ou supprime des propositions tant
-  qu'aucune réponse n'existe (409 ensuite).
+  qu'aucune réponse n'existe (409 ensuite) ;
+- le syndic peut aussi retenir une heure libre à la minute dans une plage, ou fixer une date hors du sondage
+  (tâche 125) : même effet, même sans aucune réponse, et le sondage clos garde la marque « hors sondage ».
 """
 from datetime import date, datetime, time, timedelta
 
@@ -308,8 +310,70 @@ def valider(db: Session, ag: AG, proposition_id: int, debut: datetime, user, req
     sondage.statut = "clos"
     sondage.debut_retenu = debut
     sondage.valide_le = datetime.now()
+    sondage.hors_sondage = False
     audit.enregistrer(db, "ag_sondage_valide", user=user, copro_id=ag.copropriete_id, request=request,
                       detail=f"AG du {libelle_date(ag)} : début du {debut:%d/%m/%Y %H:%M} retenu")
+    db.flush()
+    return sondage
+
+
+def retenir_autre_debut(db: Session, ag: AG, proposition_id: int, debut: datetime, user,
+                        request=None) -> AgSondage:
+    """Retient une heure libre à la minute dans une plage, si la durée estimée y tient (tâche 125).
+
+    Même effet que `valider` : date et heure de l'AG fixées, sondage clos, AG en « projet ». Possible avant
+    comme après la date limite et sans aucune réponse : le syndic a obtenu l'accord en direct.
+    """
+    sondage = _sondage(ag)
+    if sondage.statut == "clos":
+        raise HTTPException(409, "Le sondage est déjà clos.")
+    proposition = next((p for p in sondage.propositions if p.id == proposition_id), None)
+    if proposition is None:
+        raise HTTPException(404, "Proposition introuvable pour ce sondage.")
+    if debut.tzinfo is not None:
+        debut = debut.replace(tzinfo=None)
+    if debut.second or debut.microsecond:
+        raise HTTPException(422, "L'heure retenue se choisit à la minute.")
+    debut_plage, fin_plage = bornes(proposition)
+    if debut < debut_plage or debut + timedelta(minutes=sondage.duree_minutes) > fin_plage:
+        raise HTTPException(422, f"L'heure retenue doit tenir dans la plage du {proposition.date:%d/%m/%Y} "
+                                 f"({proposition.heure_debut}–{proposition.heure_fin}) avec la durée estimée "
+                                 f"de {sondage.duree_minutes} min.")
+    ag.date = debut.date()
+    ag.heure = debut.strftime("%H:%M")
+    sondage.statut = "clos"
+    sondage.debut_retenu = debut
+    sondage.valide_le = datetime.now()
+    sondage.hors_sondage = False
+    audit.enregistrer(db, "ag_sondage_debut_libre_retenu", user=user, copro_id=ag.copropriete_id, request=request,
+                      detail=f"AG du {libelle_date(ag)} : début du {debut:%d/%m/%Y %H:%M} retenu dans la plage "
+                             f"du {proposition.date:%d/%m/%Y} ({proposition.heure_debut}–{proposition.heure_fin})")
+    db.flush()
+    return sondage
+
+
+def fixer_hors_sondage(db: Session, ag: AG, debut: datetime, user, request=None) -> AgSondage:
+    """Fixe une date et une heure quelconques, dans le futur, sans passer par le sondage (tâche 125).
+
+    Le sondage est clos et garde `debut_retenu` marqué « hors sondage » ; l'AG reste en « projet ».
+    """
+    sondage = _sondage(ag)
+    if sondage.statut == "clos":
+        raise HTTPException(409, "Le sondage est déjà clos.")
+    if debut.tzinfo is not None:
+        debut = debut.replace(tzinfo=None)
+    if debut.second or debut.microsecond:
+        raise HTTPException(422, "L'heure retenue se choisit à la minute.")
+    if debut <= datetime.now():
+        raise HTTPException(422, "La date de l'AG doit être dans le futur.")
+    ag.date = debut.date()
+    ag.heure = debut.strftime("%H:%M")
+    sondage.statut = "clos"
+    sondage.debut_retenu = debut
+    sondage.valide_le = datetime.now()
+    sondage.hors_sondage = True
+    audit.enregistrer(db, "ag_sondage_date_hors_sondage", user=user, copro_id=ag.copropriete_id, request=request,
+                      detail=f"AG du {debut:%d/%m/%Y} : date fixée hors sondage, début à {debut:%H:%M}")
     db.flush()
     return sondage
 
@@ -333,7 +397,7 @@ def etat(db: Session, ag: AG, user) -> SondageOut:
             debuts=debuts_possibles(p, sondage.duree_minutes, tantiemes), mes_intervalles=mes))
     return SondageOut(id=sondage.id, ag_id=ag.id, date_limite=sondage.date_limite, statut=sondage.statut,
                       duree_minutes=sondage.duree_minutes, debut_retenu=sondage.debut_retenu,
-                      propositions=propositions)
+                      hors_sondage=sondage.hors_sondage, propositions=propositions)
 
 
 # ---------- E-mails du sondage (tâche 115) ----------

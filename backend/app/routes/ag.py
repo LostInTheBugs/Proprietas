@@ -28,6 +28,7 @@ from app.schemas import (
     MaReponseOut, PersonneCourteOut, PresenceIn, PresencesOut, ReponseAgIn,
     AGIn, AGUpdateIn, AGOut, ResolutionIn, ResolutionOut, VoteIn, VoteOut, ResolutionResult,
     PropositionIn, SondageOut, SondageResumeOut, DisposIn, ValidationDebutIn, DureeIn, DateLimiteIn,
+    DateFixeIn,
     SondageEmailsOut, InvitationOut, InvitationsResult,
 )
 
@@ -66,7 +67,8 @@ def _ag_out(db: Session, ag: AG) -> AGOut:
         rappel_jours=ag.rappel_jours or 0, convocation_envoyee=bool(ag.convocation_envoyee),
         lien_visio=ag.lien_visio or "",
         sondage=SondageResumeOut(id=s.id, date_limite=s.date_limite, statut=s.statut,
-                                 duree_minutes=s.duree_minutes, debut_retenu=s.debut_retenu)
+                                 duree_minutes=s.duree_minutes, debut_retenu=s.debut_retenu,
+                                 hors_sondage=s.hors_sondage)
         if s is not None else None,
         resolutions=[_resolution_out(db, r) for r in sorted(ag.resolutions, key=lambda x: x.numero)],
     )
@@ -518,6 +520,32 @@ def valider_sondage(ag_id: int, data: ValidationDebutIn, request: Request, db: S
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
     sondage_ag.valider(db, ag, data.proposition_id, data.debut, user, request)
+    db.commit()
+    db.refresh(ag)
+    return _ag_out(db, ag)
+
+
+@router.post("/ag/{ag_id}/sondage/autre-debut", response_model=AGOut)
+def retenir_autre_debut_sondage(ag_id: int, data: ValidationDebutIn, request: Request, db: Session = Depends(get_db),
+                                user: User = Depends(require_syndic)):
+    """Retient une heure libre à la minute dans une plage (durée estimée comprise) : date fixée, sondage clos
+    (422 si l'AG ne tient pas dans la plage, 409 si le sondage est clos)."""
+    copro = get_or_create_copro(db, user)
+    ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.retenir_autre_debut(db, ag, data.proposition_id, data.debut, user, request)
+    db.commit()
+    db.refresh(ag)
+    return _ag_out(db, ag)
+
+
+@router.post("/ag/{ag_id}/sondage/hors-sondage", response_model=AGOut)
+def fixer_date_hors_sondage(ag_id: int, data: DateFixeIn, request: Request, db: Session = Depends(get_db),
+                            user: User = Depends(require_syndic)):
+    """Fixe une date et une heure quelconques dans le futur, sans le sondage : sondage clos, AG en « projet »
+    (422 si la date est passée, 409 si le sondage est clos)."""
+    copro = get_or_create_copro(db, user)
+    ag = get_owned(db, AG, ag_id, copro, label="AG")
+    sondage_ag.fixer_hors_sondage(db, ag, data.debut, user, request)
     db.commit()
     db.refresh(ag)
     return _ag_out(db, ag)
