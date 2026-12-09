@@ -346,6 +346,7 @@ export interface SondageResume {
   statut: string; // ouvert | clos
   duree_minutes: number; // durée estimée de l'AG, pour tout le sondage
   debut_retenu: string | null; // début retenu par le syndic (sondage clos)
+  hors_sondage: boolean; // date fixée hors sondage (tâche 125)
 }
 
 export interface SondageDebut {
@@ -377,6 +378,7 @@ export interface Sondage {
   statut: string; // ouvert | clos
   duree_minutes: number;
   debut_retenu: string | null;
+  hors_sondage: boolean; // date fixée hors sondage (tâche 125)
   propositions: SondageProposition[];
 }
 
