@@ -29,7 +29,7 @@ from app.schemas import (
     AGIn, AGUpdateIn, AGOut, ResolutionIn, ResolutionOut, VoteIn, VoteOut, ResolutionResult,
     PropositionIn, SondageOut, SondageResumeOut, DisposIn, ValidationDebutIn, DureeIn, DateLimiteIn,
     DateFixeIn,
-    SondageEmailsOut, InvitationOut, InvitationsResult,
+    SondageEmailsOut, InvitationOut, InvitationsResult, InvitationsIn, DestinataireOut,
 )
 
 router = APIRouter(prefix="/api", tags=["ag"])
@@ -635,19 +635,38 @@ def list_invitations(ag_id: int, db: Session = Depends(get_db), user: User = Dep
     return out
 
 
-def envoyer_convocations(db: Session, ag: AG, copro: Copropriete, syndic_nom: str, marquer_envoyee: bool = True) -> InvitationsResult:
+@router.get("/ag/{ag_id}/destinataires", response_model=list[DestinataireOut])
+def list_destinataires(ag_id: int, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+    """Copropriétaires destinataires de l'information, adresse actuelle comprise (syndic seulement)."""
+    copro = get_or_create_copro(db, user)
+    get_owned(db, AG, ag_id, copro, label="AG")
+    return [DestinataireOut(id=p.id, nom=f"{p.prenom} {p.nom}".strip(), email=p.email)
+            for p in presences.coproprietaires(db, copro.id) if p.email]
+
+
+def envoyer_convocations(db: Session, ag: AG, copro: Copropriete, syndic_nom: str, marquer_envoyee: bool = True,
+                         personne_ids: list[int] | None = None, user: User | None = None,
+                         request: Request | None = None) -> InvitationsResult:
     """E-mail d'INFORMATION sur l'AG aux propriétaires ayant une adresse (pas une notification).
 
-    Lecture courte (destinataires, textes, liens), envois hors session, puis invitations
-    enregistrées dans une session courte : aucune connexion tenue pendant le SMTP (issue #125).
+    `personne_ids` absent : tous les propriétaires, comme avant. Liste : seulement ces
+    copropriétaires (renvoi ciblé, par exemple après correction d'une adresse), l'appelant
+    ayant vérifié qu'ils appartiennent à la copropriété. Lecture courte (destinataires,
+    textes, liens), envois hors session, puis invitations et audit enregistrés dans une
+    session courte : aucune connexion tenue pendant le SMTP (issue #125).
     """
     sondage_ag.exiger_date(ag)          # rien ne part tant que la date n'est pas fixée
     ag_id, marquer = ag.id, marquer_envoyee
+    copro_id = copro.id
+    cible = set(personne_ids) if personne_ids is not None else None
+    acteur = envoi_serie.acteur_de(user)
 
     def charger(session):
         lots = session.query(Lot).filter(Lot.copropriete_id == copro.id).all()
         proprietaires = {lot.proprietaire_id for lot in lots if lot.proprietaire_id}
         personnes = session.query(User).filter(User.id.in_(proprietaires)).all() if proprietaires else []
+        if cible is not None:
+            personnes = [p for p in personnes if p.id in cible]
 
         sujet = convocation_sujet(copro, ag)
         base = adresse_publique(copro).rstrip("/")
@@ -686,6 +705,9 @@ def envoyer_convocations(db: Session, ag: AG, copro: Copropriete, syndic_nom: st
             objet = session.get(AG, ag_id)
             if objet is not None:
                 objet.convocation_envoyee = True
+        if cible is not None:
+            audit.enregistrer(session, "invitations_renvoyees", user=acteur, copro_id=copro_id,
+                              detail=f"renvoi ciblé à {len(cible)} personne(s)", request=request)
         return InvitationsResult(envoyes=envoyes, sans_email=preparation.contexte["sans_email"],
                                  erreurs=erreurs)
 
@@ -988,11 +1010,27 @@ def formulaires_correspondance(ag_id: int, personne_id: int | None = None, db: S
 
 
 @router.post("/ag/{ag_id}/invitations", response_model=InvitationsResult)
-def envoyer_invitations(ag_id: int, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
-    """E-mail d'INFORMATION sur l'AG aux propriétaires ayant une adresse (pas une notification)."""
+def envoyer_invitations(ag_id: int, request: Request, data: InvitationsIn | None = None,
+                        db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+    """E-mail d'INFORMATION sur l'AG aux propriétaires ayant une adresse (pas une notification).
+
+    Corps facultatif `{"personne_ids": [...]}` : renvoi ciblé aux seuls copropriétaires nommés.
+    Sans corps : envoi à tous, comportement inchangé.
+    """
     copro = get_or_create_copro(db, user)
     ag = get_owned(db, AG, ag_id, copro, label="AG")
-    return envoyer_convocations(db, ag, copro, user.nom or "Le syndic")
+    cible = data.personne_ids if data is not None else None
+    if cible is not None:
+        cible = list(dict.fromkeys(cible))
+        if not cible:
+            raise HTTPException(422, "Sélectionnez au moins un destinataire.")
+        connus = {p.id for p in presences.coproprietaires(db, copro.id)}
+        etrangers = [i for i in cible if i not in connus]
+        if etrangers:
+            raise HTTPException(422, "Ces personnes ne sont pas copropriétaires de cette copropriété : "
+                                     + ", ".join(str(i) for i in etrangers) + ".")
+    return envoyer_convocations(db, ag, copro, user.nom or "Le syndic", personne_ids=cible,
+                                user=user, request=request)
 
 
 # ---------- Procès-verbal PDF ----------

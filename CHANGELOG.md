@@ -1,3 +1,7 @@
+## 2026.12.017 — 2026-12-09
+
+- Information sur l'AG (onglet Convocation) : renvoi ciblé aux personnes choisies — liste complète des copropriétaires avec leur adresse actuelle, case à cocher et bouton « Renvoyer » par ligne (nouveau jeton, invitation et journal d'audit comme un renvoi normal), pour corriger une adresse sans renvoyer à tous ; envoi sans sélection inchangé.
+
 ## 2026.12.016 — 2026-12-09
 
 - Sondage de dates : le syndic retient une heure libre à la minute dans une plage (« Autre heure… », la durée estimée doit y tenir) ou fixe la date hors du sondage (« Fixer la date sans le sondage… », avec confirmation, mention « date fixée hors sondage » et journal d'audit) ; dans les deux cas la date et l'heure de l'AG sont fixées, le sondage clos et l'AG reste en « projet », même sans aucune réponse ou après la date limite.
