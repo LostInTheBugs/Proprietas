@@ -1247,6 +1247,18 @@ class InvitationsResult(BaseModel):
     erreurs: List[str] = []
 
 
+class InvitationsIn(BaseModel):
+    """Corps facultatif du renvoi de l'information : les seuls destinataires visés."""
+    personne_ids: List[int] | None = None
+
+
+class DestinataireOut(BaseModel):
+    """Copropriétaire destinataire possible de l'information (adresse actuelle)."""
+    id: int
+    nom: str
+    email: str
+
+
 # ---------- Relances d'impayés ----------
 class RelanceLotOut(BaseModel):
     lot_id: int

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { Badge, Button } from "../../components/ui";
 import { fmtDateTime } from "../../types";
-import type { AG, Invitation, InvitationsResult } from "../../types";
+import type { AG, Destinataire, Invitation, InvitationsResult } from "../../types";
 
 /**
  * Onglet Convocation : la carte visio complète (création de salle Jitsi comprise) et l'e-mail
@@ -11,6 +11,10 @@ import type { AG, Invitation, InvitationsResult } from "../../types";
  * La liste des invitations garde exactement sa condition d'avant la refonte : le syndic la voit
  * toujours, un copropriétaire seulement quand elle existe pour lui (`invitations.length > 0`) — ce
  * qui est aussi la condition d'affichage de cet onglet pour un copropriétaire.
+ *
+ * Envoi ciblé : les invitations affichées sont les 10 dernières, mais la sélection porte sur la
+ * LISTE COMPLÈTE des copropriétaires ayant une adresse (`/ag/{id}/destinataires`), avec l'adresse
+ * actuelle — pour renvoyer à une seule personne après correction, sans renvoyer à tous.
  */
 export default function OngletConvocation({ ag, invitations, isSyndic, onAgChanged, onInvitationsChanged, onError }: {
   ag: AG; invitations: Invitation[]; isSyndic: boolean;
@@ -18,6 +22,17 @@ export default function OngletConvocation({ ag, invitations, isSyndic, onAgChang
 }) {
   const [envoiInfo, setEnvoiInfo] = useState<InvitationsResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [destinataires, setDestinataires] = useState<Destinataire[]>([]);
+  const [choisis, setChoisis] = useState<number[]>([]);
+
+  useEffect(() => {
+    if (!isSyndic) return;
+    let vivant = true;
+    api.get<Destinataire[]>(`/ag/${ag.id}/destinataires`)
+      .then((d) => { if (vivant) setDestinataires(d); })
+      .catch(() => { if (vivant) setDestinataires([]); });
+    return () => { vivant = false; };
+  }, [ag.id, isSyndic]);
 
   const envoyerInvitations = useCallback(async () => {
     setBusy(true);
@@ -32,6 +47,31 @@ export default function OngletConvocation({ ag, invitations, isSyndic, onAgChang
       setBusy(false);
     }
   }, [ag.id, onInvitationsChanged, onError]);
+
+  const envoyerCible = useCallback(async (ids: number[]) => {
+    if (ids.length === 0) return;
+    const liste = destinataires.filter((d) => ids.includes(d.id)).map((d) => `${d.nom} <${d.email}>`);
+    const question = ids.length === 1
+      ? `Renvoyer l'information à ${liste[0]} ?`
+      : `Renvoyer l'information à ces ${ids.length} personnes ?\n\n${liste.join("\n")}`;
+    if (!confirm(question)) return;
+    setBusy(true);
+    setEnvoiInfo(null);
+    try {
+      const res = await api.post<InvitationsResult>(`/ag/${ag.id}/invitations`, { personne_ids: ids });
+      setEnvoiInfo(res);
+      setChoisis([]);
+      onInvitationsChanged();
+    } catch (e) {
+      onError(e instanceof Error ? e.message : "Erreur");
+    } finally {
+      setBusy(false);
+    }
+  }, [ag.id, destinataires, onInvitationsChanged, onError]);
+
+  function basculer(id: number) {
+    setChoisis((actuels) => (actuels.includes(id) ? actuels.filter((x) => x !== id) : [...actuels, id]));
+  }
 
   return (
     <div className="space-y-4">
@@ -94,6 +134,42 @@ export default function OngletConvocation({ ag, invitations, isSyndic, onAgChang
               </li>
             ))}
           </ul>
+        )}
+
+        {isSyndic && ag.date != null && (
+          <div className="mt-3 rounded-lg border border-slate-200 p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-700">Renvoyer à des destinataires choisis</p>
+              <Button variant="secondary" className="px-2.5 py-1.5 text-xs" disabled={busy || choisis.length === 0}
+                onClick={() => envoyerCible(choisis)}>
+                Renvoyer à la sélection ({choisis.length})
+              </Button>
+            </div>
+            <p className="mb-2 text-xs text-slate-500">
+              Tous les copropriétaires ayant une adresse, avec l'adresse actuelle : cochez-en plusieurs, ou
+              « Renvoyer » sur une ligne pour cette seule personne (cas d'une adresse corrigée).
+            </p>
+            {destinataires.length === 0 ? (
+              <p className="text-xs text-slate-500">Aucun copropriétaire n'a d'adresse e-mail.</p>
+            ) : (
+              <ul className="space-y-1 text-xs">
+                {destinataires.map((d) => (
+                  <li key={d.id} className="flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={choisis.includes(d.id)} onChange={() => basculer(d.id)}
+                        aria-label={`Choisir ${d.nom}`} />
+                      <span className="font-medium text-slate-700">{d.nom}</span>
+                    </label>
+                    <span className="text-slate-400">{d.email}</span>
+                    <Button variant="secondary" className="ml-auto px-2 py-1 text-[11px]" disabled={busy}
+                      onClick={() => envoyerCible([d.id])}>
+                      Renvoyer
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
       </div>
     </div>

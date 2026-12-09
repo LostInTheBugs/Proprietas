@@ -392,6 +392,13 @@ export interface Invitation {
   confirme_le: string | null;   // clic sur « J'ai bien reçu ce message » (pas un accusé de réception légal)
 }
 
+/** Copropriétaire destinataire possible de l'information sur l'AG, avec son adresse actuelle. */
+export interface Destinataire {
+  id: number;
+  nom: string;
+  email: string;
+}
+
 export interface InvitationsResult {
   envoyes: number;
   sans_email: number;
