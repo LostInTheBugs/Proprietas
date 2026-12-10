@@ -269,6 +269,12 @@ def delete_appel(appel_id: int, db: Session = Depends(get_db), user: User = Depe
     appel = get_owned_via(db, AppelFonds, Exercice, appel_id, copro, "exercice_id", label="Appel")
     if appel.reprise_etat_id is not None:
         raise HTTPException(422, "Appel de reprise de l'historique : il se gère depuis l'écran Historique.")
+    # Des mouvements (encaissements) pointent vers cet appel : on refuse avec un message clair
+    # plutôt que de laisser la base lever une erreur de clé étrangère.
+    nb = db.query(Mouvement).filter(Mouvement.appel_id == appel.id).count()
+    if nb:
+        raise HTTPException(409, f"Impossible de supprimer cet appel : {nb} mouvement(s) y sont rattachés. "
+                                 "Supprimez-les ou détachez-les de l'appel d'abord.")
     db.delete(appel)
     db.commit()
     return {"ok": True}
