@@ -14,7 +14,7 @@ def _adresse(copro) -> str:
     return " ".join(x for x in (copro.adresse, copro.code_postal, copro.ville) if x)
 
 
-def decompte_pdf(copro, annee: int, ligne: dict) -> BytesIO:
+def decompte_pdf(copro, annee: int, ligne: dict, detail: bool = True) -> BytesIO:
     register_fonts()
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, title=f"Charges récupérables {annee} — {copro.nom}", **page_margins())
@@ -38,7 +38,7 @@ def decompte_pdf(copro, annee: int, ligne: dict) -> BytesIO:
            Paragraph(f"<b>Montant récupérable sur le locataire pour {annee} : {fmt_eur(ligne['recuperable'])}</b>, "
                      "à comparer aux provisions pour charges qu'il a versées.", style("normal", spaceAfter=6))]
     recup = [d for d in ligne["depenses"] if d["recuperable"]]
-    if recup:
+    if detail and recup:
         el.append(Paragraph("Détail des dépenses récupérables", style("section")))
         rows = [["Date", "Dépense", "Montant total", "Quote-part", "Taux", "Récupérable"]]
         for d in recup:

@@ -12,6 +12,9 @@ sur le solde et le cumul estimé du récapitulatif. L'écran choisit « l'année
 Le syndic voit tout le monde ; un copropriétaire ne voit que sa ligne.
 """
 from datetime import date
+from io import BytesIO
+
+from pypdf import PdfReader
 
 from app.core.security import create_access_token
 from app.models.appel import AppelFonds, AppelLot
@@ -78,3 +81,50 @@ def test_un_coproprietaire_ne_voit_que_sa_ligne(client, db, copro_a, syndic_a, t
     ex, n, l1, l2 = _scenario(db, copro_a)
     d = _get(client, create_access_token(l2.proprietaire_id, copro_a.id))
     assert [x["lots"] for x in d["lignes"]] == [["2"]]
+
+
+# ---------- Export PDF : exactement ce qui est affiché ----------
+def _pdf(client, token, **params):
+    q = "&".join(f"{k}={v}" for k, v in params.items())
+    return client.get(f"/api/comptes-par-annee/pdf?{q}", headers=auth(token))
+
+
+def _texte(r):
+    return " ".join(" ".join((p.extract_text() or "") for p in PdfReader(BytesIO(r.content)).pages).split())
+
+
+def test_pdf_annee_seule_puis_cumul(client, db, copro_a, syndic_a, token_a):
+    ex, n, l1, l2 = _scenario(db, copro_a)
+    r = _pdf(client, token_a, annee=ex.annee)
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/pdf"
+    assert r.content.startswith(b"%PDF")
+    t = _texte(r)
+    assert "Comptes par année" in t and "Résidence A" in t
+    assert f"Exercice {ex.annee} (année seule)" in t and "Édité le" in t
+    assert "Membre un@test.fr" in t and "Membre deux@test.fr" in t
+    assert "lot 1" in t and "lot 2" in t and "Total" in t
+    # Année seule : lot 1 appelé 630, non appelé 2 940, aurait dû verser 3 570, versé 300, reste 3 270 ;
+    # lot 2 : restes 2 430 ; total : 6 000 dus, 300 versés, 5 700 restants.
+    assert "630,00 €" in t and "2 940,00 €" in t and "3 570,00 €" in t
+    assert "doit 3 270,00 €" in t and "doit 2 430,00 €" in t and "doit 5 700,00 €" in t
+    assert "3 220,00 €" not in t                      # le cumul ne doit pas fuiter dans l'année seule
+
+    r = _pdf(client, token_a, annee=n.annee, cumul=1)
+    t = _texte(r)
+    assert "Cumul jusqu'à" in t and f"Cumul jusqu'à {n.annee}" in t and "toutes les années" in t
+    # Cumul : lot 1 appelé 730, versé 350, reste 3 220 ; total : 6 000 dus, 350 versés, 5 650 restants.
+    assert "730,00 €" in t and "3 220,00 €" in t and "5 650,00 €" in t
+    assert "doit 3 220,00 €" in t and "doit 5 650,00 €" in t
+
+
+def test_pdf_d_un_coproprietaire_ne_contient_que_sa_ligne(client, db, copro_a, syndic_a, token_a):
+    ex, n, l1, l2 = _scenario(db, copro_a)
+    t = _texte(_pdf(client, create_access_token(l2.proprietaire_id, copro_a.id), annee=ex.annee))
+    assert "Membre deux@test.fr" in t and "Membre un@test.fr" not in t
+    assert "2 430,00 €" in t and "3 570,00 €" not in t and "Total" not in t
+
+
+def test_pdf_d_une_autre_copropriete_refuse(client, db, copro_a, syndic_a, token_a, token_b):
+    ex, *_ = _scenario(db, copro_a)
+    assert _pdf(client, token_b, annee=ex.annee).status_code == 404

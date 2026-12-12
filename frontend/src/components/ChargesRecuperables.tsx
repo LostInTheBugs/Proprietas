@@ -18,6 +18,8 @@ export function ChargesRecuperables({ syndic }: { syndic: boolean }) {
   const [annee, setAnnee] = useState<number | null>(null);
   const [d, setD] = useState<Donnees | null>(null);
   const [choix, setChoix] = useState(0);
+  // Détail des dépenses dans le PDF (coché par défaut : comportement historique).
+  const [detail, setDetail] = useState(true);
   // Natures de charges dépliées (détail de leurs dépenses).
   const [ouvertes, setOuvertes] = useState<Set<string>>(new Set());
   useEffect(() => {
@@ -54,10 +56,16 @@ export function ChargesRecuperables({ syndic }: { syndic: boolean }) {
           </select>
         )}
         {l.personne_id !== null && l.total > 0 && (
-          <a href={`/api/charges-recuperables/pdf?annee=${d.annee}&personne_id=${l.personne_id}`}
+          <a href={`/api/charges-recuperables/pdf?annee=${d.annee}&personne_id=${l.personne_id}&detail=${detail ? 1 : 0}`}
             className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700">
             📄 Décompte pour le locataire (PDF)
           </a>
+        )}
+        {l.personne_id !== null && l.total > 0 && (
+          <label className="inline-flex items-center gap-1.5 text-slate-600">
+            <input type="checkbox" checked={detail} onChange={(e) => setDetail(e.target.checked)} />
+            Inclure le détail
+          </label>
         )}
       </div>
 
