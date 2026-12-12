@@ -216,14 +216,23 @@ def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db),
     cles.controler(db, copro.id, data.cle_id)
 
     # Cotisation de l'exercice : montant voté (Comptes) s'il est saisi, sinon taux × montant de l'appel.
-    # Un appel manuel ne porte que ce qui reste à appeler de l'année ; la génération des appels de provisions
-    # en divise le montant entre les appels (services/appels_provisions.py).
-    cotisation = (cotisation_fonds_travaux(copro, ex, base=data.montant_total)
-                  if data.inclut_fonds_travaux and data.nature != "travaux" else D(0))
-    if ex.fonds_travaux_montant is not None:
-        deja = somme(D(x.montant_fonds_travaux or 0)
-                     for a in ex.appels if a.reprise_etat_id is None for x in a.parts)
-        cotisation = max(D(0), cotisation - deja)
+    # Avec un montant voté, un appel manuel de provisions en porte sa quote-part du budget voté
+    # (montant voté × montant de l'appel / budget de l'exercice), plafonnée au reste à appeler de l'année :
+    # des appels de 2 800 sur un budget de 11 200 portent chacun 1 200 d'un montant voté de 4 800, et la
+    # somme des parts ne dépasse jamais le montant voté. Sans budget voté (0), il porte tout le reste à appeler.
+    if data.inclut_fonds_travaux and data.nature != "travaux":
+        if ex.fonds_travaux_montant is not None:
+            vote = cotisation_fonds_travaux(copro, ex)     # 0 si fonds inactif ou avant « fonds de travaux depuis »
+            budget = arrondi(somme(D(b.montant or 0) for b in ex.budget_lines))
+            deja = somme(D(x.montant_fonds_travaux or 0)
+                         for a in ex.appels if a.reprise_etat_id is None for x in a.parts)
+            reste = max(D(0), vote - deja)
+            cotisation = arrondi(vote * data.montant_total / budget) if budget > 0 else reste
+            cotisation = min(cotisation, reste)
+        else:
+            cotisation = cotisation_fonds_travaux(copro, ex, base=data.montant_total)
+    else:
+        cotisation = D(0)
     appel = AppelFonds(
         exercice_id=ex.id,
         libelle=data.libelle,

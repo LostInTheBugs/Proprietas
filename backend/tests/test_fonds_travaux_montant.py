@@ -10,7 +10,7 @@ from datetime import date
 
 import pyzipper
 
-from app.core.money import D
+from app.core.money import D, somme
 from app.models.appel import AppelLot
 from app.models.exercice import BudgetLine, Exercice
 from app.services import appels_provisions, modele_ag, regularisation
@@ -156,6 +156,58 @@ def test_generation_par_api(client, db, copro_a, syndic_a, token_a):
     r = client.post(f"/api/exercices/{ex.id}/appels/generer", json={"nb_appels": 4}, headers=auth(token_a))
     assert r.status_code == 200, r.text
     assert sum(a["fonds_travaux_montant"] for a in r.json()) == 4800.0
+
+
+# ---------------------------------------------------------------- appels manuels : au rythme des provisions
+def _appel_manuel(client, token, ex, montant, nature="provisions"):
+    r = client.post(f"/api/exercices/{ex.id}/appels", json={
+        "libelle": f"Provisions {ex.annee}", "date_emission": f"{ex.annee}-01-01", "montant_total": montant,
+        "inclut_fonds_travaux": True, "cle_id": None, "nature": nature}, headers=auth(token))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_appel_manuel_suit_le_rythme_des_provisions(client, db, copro_a, syndic_a, token_a):
+    """Budget 11 200, 4 800 votés, 4 appels manuels de 2 800 → 1 200 de fonds sur chacun, 4 800 exactement."""
+    _exercice(db, copro_a)                                    # lots 600 / 400
+    ex = _ex(db, copro_a, 2026, budget=11200, montant=D("4800"))
+    db.commit()
+    appels = [_appel_manuel(client, token_a, ex, 2800) for _ in range(4)]
+    assert [D(str(a["fonds_travaux_montant"])) for a in appels] == [D("1200.00")] * 4
+    db.expire_all()
+    parts = db.query(AppelLot).filter(AppelLot.appel_id.in_([a["id"] for a in appels])).all()
+    assert somme(D(p.montant_fonds_travaux) for p in parts) == D("4800.00")
+    for a in appels:
+        par_lot = {p.lot_id: D(p.montant_fonds_travaux) for p in parts if p.appel_id == a["id"]}
+        assert sum(par_lot.values()) == D("1200.00")
+        assert par_lot[1] == D("720.00") and par_lot[2] == D("480.00")
+    # 5e appel : le montant voté est appelé en entier, le plafond le ramène à zéro.
+    assert D(str(_appel_manuel(client, token_a, ex, 2800)["fonds_travaux_montant"])) == D(0)
+
+
+def test_appel_manuel_plus_gros_que_sa_quote_part_suit_le_prorata(client, db, copro_a, syndic_a, token_a):
+    """Un appel de 5 600 (moitié du budget) porte la moitié du montant voté : 2 400."""
+    _exercice(db, copro_a)
+    ex = _ex(db, copro_a, 2026, budget=11200, montant=D("4800"))
+    db.commit()
+    assert D(str(_appel_manuel(client, token_a, ex, 5600)["fonds_travaux_montant"])) == D("2400.00")
+
+
+def test_appel_manuel_sans_budget_vote_porte_le_reste_a_appeler(client, db, copro_a, syndic_a, token_a):
+    """Budget voté à 0 : comportement « reste à appeler » conservé (le premier appel prend tout)."""
+    _exercice(db, copro_a)
+    ex = _ex(db, copro_a, 2026, budget=0, montant=D("4800"))
+    db.commit()
+    assert D(str(_appel_manuel(client, token_a, ex, 2800)["fonds_travaux_montant"])) == D("4800.00")
+    assert D(str(_appel_manuel(client, token_a, ex, 2800)["fonds_travaux_montant"])) == D(0)
+
+
+def test_appel_de_travaux_sans_fonds_meme_avec_montant_vote(client, db, copro_a, syndic_a, token_a):
+    _exercice(db, copro_a)
+    ex = _ex(db, copro_a, 2026, budget=11200, montant=D("4800"))
+    db.commit()
+    a = _appel_manuel(client, token_a, ex, 2800, nature="travaux")
+    assert a["inclut_fonds_travaux"] is False and D(str(a["fonds_travaux_montant"])) == D(0)
 
 
 # ---------------------------------------------------------------- minimum légal : avertir, pas bloquer
