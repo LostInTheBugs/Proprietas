@@ -418,6 +418,13 @@ function ExerciceStatut({ ex, isSyndic, onSaved, onError }: {
   );
 }
 
+/** Date du jour en ISO (heure locale), pour comparer un champ `type="date"`. */
+function isoJour(): string {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+}
+
 /** Régularisation des charges : écart par lot entre provisions et charges réelles, une fois
  *  les comptes approuvés (loi art. 14-1 ; décret art. 6-2, 3° : porté au compte du
  *  copropriétaire à la date de l'approbation). */
@@ -441,6 +448,10 @@ function RegularisationPanel({ exId, onError, onCreated }: {
     finally { setBusy(false); }
   }
   if (!reg) return null;
+  // Rattrapage d'un exercice déjà approuvé : l'échéance réelle peut être passée, mais le serveur
+  // refuse une échéance antérieure à l'approbation des comptes (services/regularisation.creer).
+  const dateApprobation = reg.comptes_approuves_le ?? undefined;
+  const echeancePassee = Boolean(echeance) && echeance < isoJour();
   return (
     <Card title={`Régularisation des charges ${reg.annee}`}>
       <p className="mb-2 text-xs text-slate-500">
@@ -481,9 +492,17 @@ function RegularisationPanel({ exId, onError, onCreated }: {
       {reg.appel_id ? (
         <p className="mt-2 text-xs text-emerald-700">Régularisation enregistrée (appel « Régularisation des charges {reg.annee} »).</p>
       ) : (
-        <div className="mt-2 flex flex-wrap items-end gap-2">
-          <Input label="Échéance du complément" type="date" value={echeance} onChange={(e) => setEcheance(e.target.value)} />
-          <Button disabled={busy || !echeance} onClick={creer}>Enregistrer la régularisation</Button>
+        <div className="mt-2">
+          <div className="flex flex-wrap items-end gap-2">
+            <Input label="Échéance du complément" type="date" min={dateApprobation} value={echeance}
+                   onChange={(e) => setEcheance(e.target.value)} />
+            <Button disabled={busy || !echeance} onClick={creer}>Enregistrer la régularisation</Button>
+          </div>
+          {echeancePassee && (
+            <p className="mt-1 text-xs text-amber-700">
+              Échéance passée : le complément sera immédiatement exigible et compté en retard.
+            </p>
+          )}
         </div>
       )}
     </Card>
