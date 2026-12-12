@@ -170,6 +170,7 @@ export default function Settings() {
         code_postal: copro.code_postal, annee_construction: copro.annee_construction,
         fonds_travaux_actif: copro.fonds_travaux_actif,
         fonds_travaux_taux_pct: copro.fonds_travaux_taux_pct,
+        fonds_travaux_depuis: copro.fonds_travaux_depuis,
         fonds_travaux_compte: copro.fonds_travaux_compte,
         compte_bancaire_separe: copro.compte_bancaire_separe,
         notes: copro.notes,
@@ -486,8 +487,20 @@ export default function Settings() {
               value={copro.fonds_travaux_taux_pct}
               onChange={(e) => setCopro({ ...copro, fonds_travaux_taux_pct: Number(e.target.value) })}
             />
+            <Input
+              label="Fonds de travaux depuis l'exercice"
+              type="number"
+              step="1"
+              placeholder="Vide : toutes les années"
+              value={copro.fonds_travaux_depuis ?? ""}
+              onChange={(e) => setCopro({ ...copro, fonds_travaux_depuis: e.target.value === "" ? null : Number(e.target.value) })}
+            />
             <Input label="Compte dédié" value={copro.fonds_travaux_compte} onChange={(e) => setCopro({ ...copro, fonds_travaux_compte: e.target.value })} placeholder="IBAN / référence" />
           </div>
+          <p className="text-xs text-slate-500">
+            Aucune cotisation au fonds de travaux n'est due pour un exercice antérieur à cette année (fond mis en
+            place plus tard). Vide : toutes les années.
+          </p>
           {isSyndic && <Button onClick={saveCopro}>Enregistrer</Button>}
         </div>
       </Card>)}

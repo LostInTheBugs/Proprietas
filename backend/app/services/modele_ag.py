@@ -28,6 +28,7 @@ from app.models.ag import AG, Resolution
 from app.models.exercice import BudgetLine, Exercice
 from app.models.mouvement import Mouvement
 from app.models.user import User, UserCopro
+from app.services.fonds_travaux import taux_fonds_travaux
 
 A_COMPLETER = "……"
 
@@ -76,7 +77,7 @@ def modeles(db: Session, copro, jour: date) -> list[dict]:
         if ex_ecoule else D(0))
     budget_suivant = _budget(db, ex_suivant)
     budget_courant = _budget(db, ex_courant)
-    taux = D(copro.fonds_travaux_taux_pct or 5)
+    taux = taux_fonds_travaux(copro, annee + 1)
     cotisation = arrondi(budget_suivant * taux / 100) if budget_suivant else None
 
     def m(code, libelle, texte, majorite="art24", nature="autre", coche=True, exercice_id=None, remarque=""):

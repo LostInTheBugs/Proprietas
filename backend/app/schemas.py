@@ -230,6 +230,7 @@ class CoproOut(BaseModel):
     devise: str = "EUR"
     fonds_travaux_actif: bool = True
     fonds_travaux_taux_pct: float = 5.0
+    fonds_travaux_depuis: Optional[int] = None
     fonds_travaux_compte: str = ""
     compte_bancaire_separe: str = ""
     smtp_host: str = ""
@@ -289,6 +290,7 @@ class CoproUpdate(BaseModel):
     annee_construction: Optional[int] = None
     fonds_travaux_actif: Optional[bool] = None
     fonds_travaux_taux_pct: Optional[Taux] = None
+    fonds_travaux_depuis: Optional[int] = None
     fonds_travaux_compte: Optional[str] = None
     compte_bancaire_separe: Optional[str] = None
     smtp_host: Optional[str] = None

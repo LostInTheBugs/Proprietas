@@ -18,6 +18,7 @@ class Copropriete(Base):
     # plus d'exemption < 10 lots : taux minimum 5 % du budget prévisionnel)
     fonds_travaux_actif = Column(Boolean, default=True)
     fonds_travaux_taux_pct = Column(Numeric(7, 4), default=5.0)
+    fonds_travaux_depuis = Column(Integer, nullable=True)
     fonds_travaux_compte = Column(String, default="")
     compte_bancaire_separe = Column(String, default="")
     # Envoi des convocations par email

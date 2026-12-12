@@ -13,6 +13,7 @@ from app.models.document import Document
 from app.core.scoping import get_owned, get_owned_via
 from app.routes.copro import get_or_create_copro
 from app.services.country_rules import repartir_par_tantiemes
+from app.services.fonds_travaux import taux_fonds_travaux
 from app.services.regime import regime_copro
 from app.core.money import D, arrondi, somme
 from app.schemas import (
@@ -211,6 +212,8 @@ def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db),
                                  "régularisation des charges).")
     cles.controler(db, copro.id, data.cle_id)
 
+    taux = (taux_fonds_travaux(copro, ex.annee)
+            if data.inclut_fonds_travaux and data.nature != "travaux" else D(0))
     appel = AppelFonds(
         exercice_id=ex.id,
         libelle=data.libelle,
@@ -218,7 +221,7 @@ def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db),
         date_echeance=data.date_echeance,
         montant_total=data.montant_total,
         # Appel de travaux : jamais de cotisation au fonds de travaux (assise sur le budget, art. 14-2-1).
-        inclut_fonds_travaux=data.inclut_fonds_travaux and copro.fonds_travaux_actif and data.nature != "travaux",
+        inclut_fonds_travaux=taux > 0,
         fonds_travaux_montant=D(0),
         cle_id=data.cle_id,
         nature=data.nature,
@@ -232,7 +235,6 @@ def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db),
     charges = (cles.repartir(db, copro.id, data.montant_total, data.cle_id)
                if data.cle_id is not None or data.nature == "travaux"
                else cles.repartir_selon_budget(db, copro.id, ex.id, data.montant_total))
-    taux = copro.fonds_travaux_taux_pct if appel.inclut_fonds_travaux else D(0)
     fonds = ({p["lot"].id: p.get("montant_fonds_travaux", D(0))
               for p in repartir_par_tantiemes(data.montant_total, lots, taux)} if taux > 0 else {})
     for lot in sorted(lots, key=lambda l: l.id):
