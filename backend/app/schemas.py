@@ -459,6 +459,8 @@ class ExerciceIn(BaseModel):
     cloture: bool = False
     # Date de l'AG qui a approuvé les comptes (None = non approuvés). Contrôles dans la route.
     comptes_approuves_le: Optional[date] = None
+    # Cotisation au fonds de travaux votée pour cet exercice (€/an) ; NULL : taux × budget voté.
+    fonds_travaux_montant: Optional[Montant] = None
 
 
 class BudgetLineIn(BaseModel):
@@ -481,11 +483,16 @@ class ExerciceOut(BaseModel):
     annee: int
     cloture: bool = False
     comptes_approuves_le: Optional[date] = None
+    fonds_travaux_montant: Optional[float] = None   # cotisation votée pour l'exercice (€/an) ; None : taux
     approbation_ag: bool = False      # approbation issue d'une résolution adoptée (sinon : date saisie à la main)
     budget_total: float = 0.0
 
 
 # ---------- Appels de fonds ----------
+class GenerationAppelsIn(BaseModel):
+    nb_appels: int = 4                # appels de provisions de l'exercice (4 trimestres par défaut)
+
+
 class AppelIn(BaseModel):
     libelle: str
     date_emission: date

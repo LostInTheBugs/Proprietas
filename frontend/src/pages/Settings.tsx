@@ -501,6 +501,11 @@ export default function Settings() {
             Aucune cotisation au fonds de travaux n'est due pour un exercice antérieur à cette année (fond mis en
             place plus tard). Vide : toutes les années.
           </p>
+          <p className="text-xs text-slate-500">
+            Le montant voté par exercice (Comptes, statut de l'exercice : « Cotisation fonds de travaux votée »)
+            prime sur ce taux pour l'exercice où il est saisi : appels et régularisation de cette année-là
+            utilisent ce montant, réparti aux tantièmes généraux.
+          </p>
           {isSyndic && <Button onClick={saveCopro}>Enregistrer</Button>}
         </div>
       </Card>)}

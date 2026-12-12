@@ -28,7 +28,7 @@ from app.models.ag import AG, Resolution
 from app.models.exercice import BudgetLine, Exercice
 from app.models.mouvement import Mouvement
 from app.models.user import User, UserCopro
-from app.services.fonds_travaux import taux_fonds_travaux
+from app.services.fonds_travaux import cotisation_fonds_travaux, taux_fonds_travaux
 
 A_COMPLETER = "……"
 
@@ -77,8 +77,21 @@ def modeles(db: Session, copro, jour: date) -> list[dict]:
         if ex_ecoule else D(0))
     budget_suivant = _budget(db, ex_suivant)
     budget_courant = _budget(db, ex_courant)
-    taux = taux_fonds_travaux(copro, annee + 1)
-    cotisation = arrondi(budget_suivant * taux / 100) if budget_suivant else None
+    montant_vote = getattr(ex_suivant, "fonds_travaux_montant", None) if ex_suivant is not None else None
+    if montant_vote is not None:
+        # Montant voté pour l'exercice suivant : la résolution le reprend tel quel, sans passer par le taux.
+        cotisation = cotisation_fonds_travaux(copro, ex_suivant, base=budget_suivant)
+        texte_fonds = (f"Conformément à l'article 14-2 de la loi du 10 juillet 1965, l'assemblée générale fixe la "
+                       f"cotisation annuelle au fonds de travaux de l'exercice {annee + 1} à {_eur(cotisation)}, "
+                       "répartie aux tantièmes généraux et appelée avec les provisions (au moins 5 % du budget "
+                       "prévisionnel).")
+    else:
+        taux = taux_fonds_travaux(copro, annee + 1)
+        cotisation = arrondi(budget_suivant * taux / 100) if budget_suivant else None
+        texte_fonds = (f"Conformément à l'article 14-2 de la loi du 10 juillet 1965, l'assemblée générale fixe la "
+                       f"cotisation annuelle au fonds de travaux de l'exercice {annee + 1} à {taux:g} % du budget "
+                       f"prévisionnel, soit {_eur(cotisation) if cotisation is not None else A_COMPLETER + ' €'} "
+                       "(au moins 5 % du budget prévisionnel), appelée avec les provisions.")
 
     def m(code, libelle, texte, majorite="art24", nature="autre", coche=True, exercice_id=None, remarque=""):
         return {"code": code, "libelle": libelle, "texte": texte, "majorite": majorite, "nature": nature,
@@ -119,11 +132,7 @@ def modeles(db: Session, copro, jour: date) -> list[dict]:
           nature="budget",
           remarque="" if budget_suivant else f"Saisissez le budget de l'exercice {annee + 1} dans Comptes : son montant "
                                              "sera repris ici."),
-        m("fonds_travaux", f"Cotisation au fonds de travaux pour l'exercice {annee + 1}",
-          f"Conformément à l'article 14-2 de la loi du 10 juillet 1965, l'assemblée générale fixe la cotisation "
-          f"annuelle au fonds de travaux de l'exercice {annee + 1} à {taux:g} % du budget prévisionnel, soit "
-          f"{_eur(cotisation) if cotisation is not None else A_COMPLETER + ' €'} (au moins 5 % du budget "
-          "prévisionnel), appelée avec les provisions.",
+        m("fonds_travaux", f"Cotisation au fonds de travaux pour l'exercice {annee + 1}", texte_fonds,
           majorite="art25"),
         m("syndic", "Désignation du syndic bénévole",
           f"L'assemblée générale désigne en qualité de syndic non professionnel {_syndic(db, copro.id)}, "
