@@ -36,7 +36,7 @@ def _reste(v: Decimal) -> Paragraph:
 
 
 def _montant(v) -> Paragraph:
-    return Paragraph(fmt_eur(v), style("cell", alignment=TA_RIGHT))
+    return Paragraph(escape(fmt_eur(v)).replace(" ", "&nbsp;"), style("cell", alignment=TA_RIGHT))
 
 
 def _entete(txt: str, droite: bool = True) -> Paragraph:
@@ -79,9 +79,9 @@ def tableau_pdf(copro, t: dict) -> BytesIO:
         rows.append(row)
 
     if t["avec_ajustement"]:
-        widths = [43 * mm, 24 * mm, 24 * mm, 24 * mm, 23 * mm, 36 * mm]
+        widths = [39 * mm, 24 * mm, 24 * mm, 24 * mm, 27 * mm, 36 * mm]
     else:
-        widths = [58 * mm, 27 * mm, 27 * mm, 26 * mm, 36 * mm]
+        widths = [57 * mm, 27 * mm, 27 * mm, 27 * mm, 36 * mm]
     table = Table(rows, colWidths=widths, repeatRows=1)
     table.setStyle(table_style())
     el += [table, Spacer(1, 8),
