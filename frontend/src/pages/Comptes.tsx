@@ -252,6 +252,21 @@ export default function Comptes() {
                           {a.inclut_fonds_travaux && (
                             <p className="text-xs text-indigo-600">dont fonds travaux {fmtEUR(a.fonds_travaux_montant)}</p>
                           )}
+                          {isSyndic && (
+                            <Button
+                              variant="ghost"
+                              className="mt-1 px-2 py-1 text-xs text-red-600 hover:bg-red-50"
+                              onClick={async () => {
+                                if (!window.confirm(`Supprimer l'appel « ${a.libelle} » ?`)) return;
+                                try {
+                                  await api.del(`/appels/${a.id}`);
+                                  refresh();
+                                } catch (e) { setError(e instanceof Error ? e.message : "Erreur"); }
+                              }}
+                            >
+                              Suppr.
+                            </Button>
+                          )}
                         </div>
                       </div>
                       <div className="mt-2 grid grid-cols-2 gap-1 text-xs sm:grid-cols-4">
