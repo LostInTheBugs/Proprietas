@@ -388,14 +388,18 @@ function ExerciceStatut({ ex, isSyndic, onSaved, onError }: {
 }) {
   const [cloture, setCloture] = useState(ex.cloture);
   const [approuve, setApprouve] = useState(ex.comptes_approuves_le ?? "");
+  const [ftMontant, setFtMontant] = useState(ex.fonds_travaux_montant != null ? String(ex.fonds_travaux_montant) : "");
   async function save() {
     try {
       onError("");
       onSaved(await api.put<Exercice>(`/exercices/${ex.id}`, {
         annee: ex.annee, cloture, comptes_approuves_le: approuve || null,
+        fonds_travaux_montant: ftMontant === "" ? null : Number(ftMontant),
       }));
     } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
   }
+  const minimumFt = ex.budget_total * 0.05;
+  const ftSousMinimum = ftMontant !== "" && Number(ftMontant) < minimumFt;
   const resume = ex.comptes_approuves_le
     ? `Comptes ${ex.annee} approuvés par l'AG le ${fmtDate(ex.comptes_approuves_le)}`
       + (ex.approbation_ag ? " (résolution votée dans Proprietas)" : " (date saisie à la main, sans vote enregistré dans Proprietas)")
@@ -411,7 +415,16 @@ function ExerciceStatut({ ex, isSyndic, onSaved, onError }: {
           </label>
           <Input label="Comptes approuvés par l'AG le" type="date" value={approuve}
             onChange={(e) => setApprouve(e.target.value)} disabled={!cloture} />
+          <Input label="Cotisation fonds de travaux votée (€/an)" type="number" step="0.01"
+            placeholder="Vide : taux de la copropriété" value={ftMontant}
+            onChange={(e) => setFtMontant(e.target.value)} />
           <Button variant="secondary" onClick={save}>Enregistrer</Button>
+          {ftSousMinimum && (
+            <p className="w-full text-xs font-medium text-amber-700">
+              Avertissement : {fmtEUR(Number(ftMontant))} est inférieur au minimum légal de 5 % du budget voté
+              ({fmtEUR(minimumFt)}). Le montant est enregistré tel quel — avertissement, pas blocage.
+            </p>
+          )}
         </>
       )}
     </div>

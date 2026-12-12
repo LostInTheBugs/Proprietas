@@ -13,18 +13,18 @@ from app.models.document import Document
 from app.core.scoping import get_owned, get_owned_via
 from app.routes.copro import get_or_create_copro
 from app.services.country_rules import repartir_par_tantiemes
-from app.services.fonds_travaux import taux_fonds_travaux
+from app.services.fonds_travaux import cotisation_fonds_travaux
 from app.services.regime import regime_copro
 from app.core.money import D, arrondi, somme
 from app.schemas import (
     AvancePersonneOut, FactureAPayerOut, PayerIn,
     MouvementsGroupeIn,
-    ExerciceIn, ExerciceOut, BudgetLineIn, BudgetLineOut,
+    ExerciceIn, ExerciceOut, BudgetLineIn, BudgetLineOut, GenerationAppelsIn,
     AppelIn, AppelOut, AppelLotOut, ChargesRecuperablesOut, ComptesParAnneeOut, MouvementIn, MouvementOut, RecapOut, EtatDateLot,
     RegularisationIn, RegularisationOut, ReclasserIn, EnsembleSolde,
 )
 from app.core import audit
-from app.services import avances, cles, factures, regularisation, reprise
+from app.services import appels_provisions, avances, cles, factures, regularisation, reprise
 from app.services.soldes import totaux_lot
 from app.services import ensembles
 
@@ -50,7 +50,8 @@ def _approbation_ag(ex: Exercice) -> bool:
 
 def _exercice_out(ex: Exercice) -> ExerciceOut:
     return ExerciceOut(id=ex.id, annee=ex.annee, cloture=ex.cloture,
-                       comptes_approuves_le=ex.comptes_approuves_le, approbation_ag=_approbation_ag(ex),
+                       comptes_approuves_le=ex.comptes_approuves_le, fonds_travaux_montant=ex.fonds_travaux_montant,
+                       approbation_ag=_approbation_ag(ex),
                        budget_total=arrondi(somme(b.montant for b in ex.budget_lines)))
 
 
@@ -82,7 +83,8 @@ def create_exercice(data: ExerciceIn, db: Session = Depends(get_db), user: User 
         raise HTTPException(400, "Cet exercice existe déjà")
     _controler_approbation(data)
     ex = Exercice(copropriete_id=copro.id, annee=data.annee, cloture=data.cloture,
-                  comptes_approuves_le=data.comptes_approuves_le)
+                  comptes_approuves_le=data.comptes_approuves_le,
+                  fonds_travaux_montant=data.fonds_travaux_montant)
     db.add(ex)
     db.commit()
     db.refresh(ex)
@@ -99,6 +101,7 @@ def update_exercice(exercice_id: int, data: ExerciceIn, request: Request, db: Se
     ex.annee = data.annee
     ex.cloture = data.cloture
     ex.comptes_approuves_le = data.comptes_approuves_le
+    ex.fonds_travaux_montant = data.fonds_travaux_montant
     if avant != ex.comptes_approuves_le:
         # Saisie à la main (hors vote d'une résolution) : tracée, et affichée comme telle (approbation_ag).
         audit.enregistrer(db, "approbation_comptes_saisie", user=user, copro_id=copro.id, request=request,
@@ -212,8 +215,15 @@ def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db),
                                  "régularisation des charges).")
     cles.controler(db, copro.id, data.cle_id)
 
-    taux = (taux_fonds_travaux(copro, ex.annee)
-            if data.inclut_fonds_travaux and data.nature != "travaux" else D(0))
+    # Cotisation de l'exercice : montant voté (Comptes) s'il est saisi, sinon taux × montant de l'appel.
+    # Un appel manuel ne porte que ce qui reste à appeler de l'année ; la génération des appels de provisions
+    # en divise le montant entre les appels (services/appels_provisions.py).
+    cotisation = (cotisation_fonds_travaux(copro, ex, base=data.montant_total)
+                  if data.inclut_fonds_travaux and data.nature != "travaux" else D(0))
+    if ex.fonds_travaux_montant is not None:
+        deja = somme(D(x.montant_fonds_travaux or 0)
+                     for a in ex.appels if a.reprise_etat_id is None for x in a.parts)
+        cotisation = max(D(0), cotisation - deja)
     appel = AppelFonds(
         exercice_id=ex.id,
         libelle=data.libelle,
@@ -221,7 +231,7 @@ def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db),
         date_echeance=data.date_echeance,
         montant_total=data.montant_total,
         # Appel de travaux : jamais de cotisation au fonds de travaux (assise sur le budget, art. 14-2-1).
-        inclut_fonds_travaux=taux > 0,
+        inclut_fonds_travaux=cotisation > 0,
         fonds_travaux_montant=D(0),
         cle_id=data.cle_id,
         nature=data.nature,
@@ -235,8 +245,8 @@ def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db),
     charges = (cles.repartir(db, copro.id, data.montant_total, data.cle_id)
                if data.cle_id is not None or data.nature == "travaux"
                else cles.repartir_selon_budget(db, copro.id, ex.id, data.montant_total))
-    fonds = ({p["lot"].id: p.get("montant_fonds_travaux", D(0))
-              for p in repartir_par_tantiemes(data.montant_total, lots, taux)} if taux > 0 else {})
+    fonds = ({p["lot"].id: p["montant_charges"]
+              for p in repartir_par_tantiemes(cotisation, lots)} if cotisation > 0 else {})
     for lot in sorted(lots, key=lambda l: l.id):
         mc, mf = charges.get(lot.id, D(0)), fonds.get(lot.id, D(0))
         if mc or mf:
@@ -263,6 +273,20 @@ def _appel_out(db: Session, a: AppelFonds) -> AppelOut:
         montant_total=a.montant_total, inclut_fonds_travaux=a.inclut_fonds_travaux,
         fonds_travaux_montant=a.fonds_travaux_montant, cle_id=a.cle_id, nature=a.nature or "provisions", parts=parts,
     )
+
+
+@router.post("/exercices/{exercice_id}/appels/generer", response_model=list[AppelOut])
+def generer_appels_provisions(exercice_id: int, data: GenerationAppelsIn, request: Request,
+                              db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+    """Génère les appels de provisions de l'exercice depuis le budget voté (cotisation fonds de travaux incluse)."""
+    copro = get_or_create_copro(db, user)
+    ex = get_exercice(db, exercice_id, copro)
+    appels = appels_provisions.generer(db, copro, ex, data.nb_appels)
+    audit.enregistrer(db, "appels_provisions_generes", user=user, copro_id=copro.id, request=request,
+                      detail=f"Exercice {ex.annee} — {len(appels)} appel(s) de provisions, fonds de travaux "
+                             f"{somme(a.fonds_travaux_montant for a in appels):.2f} €")
+    db.commit()
+    return [_appel_out(db, a) for a in appels]
 
 
 @router.delete("/appels/{appel_id}")

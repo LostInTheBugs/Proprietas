@@ -29,7 +29,7 @@ from app.models.lot import Lot
 from app.models.mouvement import Mouvement
 from app.services import ensembles
 from app.services.country_rules import repartir_par_tantiemes
-from app.services.fonds_travaux import taux_fonds_travaux
+from app.services.fonds_travaux import cotisation_fonds_travaux
 
 CATEGORIES_HORS_CHARGES = ("fonds_travaux", "travaux", "avance")   # avance : remboursement (services/avances.py)
 
@@ -165,9 +165,9 @@ def en_attente(db: Session, copro_id: int) -> list[dict]:
         ecarts = {k: arrondi(courantes.get(k, D(0)) + travaux_ens[k] - appele_ens[k]) for k in appele_ens}
         ecarts = {k: v for k, v in ecarts.items() if v != Decimal("0")}
 
-        taux = taux_fonds_travaux(copro, ex.annee)
         budget = arrondi(somme(D(l.montant or 0) for l in ex.budget_lines))
-        ft_du = arrondi((budget if budget > 0 else c["total_charges_reelles"]) * taux / D(100))
+        # Cotisation de l'exercice : montant voté (Comptes) s'il est saisi, sinon taux × budget ou charges réelles.
+        ft_du = cotisation_fonds_travaux(copro, ex, base=budget if budget > 0 else c["total_charges_reelles"])
         ft_appele = arrondi(somme(ft_appele_lot.values()))
         ft: dict[int, Decimal] = {}
         if ft_du > ft_appele:

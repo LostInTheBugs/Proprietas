@@ -12,6 +12,9 @@ class Exercice(Base):
     # Date de l'AG qui a approuvé les comptes de l'exercice. La clôture ne vaut PAS approbation :
     # l'art. 19-2 ne vise les restes dus des exercices précédents qu'« après approbation des comptes ».
     comptes_approuves_le = Column(Date, nullable=True)
+    # Cotisation au fonds de travaux votée en AG pour CET exercice : montant annuel global, réparti aux
+    # tantièmes généraux. NULL : taux de la copropriété × budget voté (ou à défaut charges réelles).
+    fonds_travaux_montant = Column(Numeric(12, 2), nullable=True)
 
     copropriete = relationship("Copropriete", back_populates="exercices")
     budget_lines = relationship("BudgetLine", back_populates="exercice", cascade="all, delete-orphan")

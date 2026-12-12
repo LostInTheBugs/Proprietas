@@ -140,6 +140,7 @@ export interface Exercice {
   annee: number;
   cloture: boolean;
   comptes_approuves_le: string | null; // date de l'AG qui a approuvé les comptes (art. 19-2)
+  fonds_travaux_montant: number | null; // cotisation votée pour l'exercice (€/an) ; null : taux de la copropriété
   approbation_ag?: boolean; // approbation issue d'une résolution adoptée (sinon : date saisie à la main)
   budget_total: number;
 }
