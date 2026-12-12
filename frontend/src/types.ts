@@ -33,6 +33,7 @@ export interface Copro {
   devise: string;
   fonds_travaux_actif: boolean;
   fonds_travaux_taux_pct: number;
+  fonds_travaux_depuis: number | null;
   fonds_travaux_compte: string;
   compte_bancaire_separe: string;
   smtp_host: string;

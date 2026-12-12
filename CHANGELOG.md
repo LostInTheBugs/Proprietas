@@ -1,3 +1,7 @@
+## 2026.12.019 — 2026-12-12
+
+- Fonds de travaux : nouveau réglage facultatif « Fonds de travaux depuis l'exercice » (Réglages, onglet Copropriété, à côté du taux). Pour tout exercice antérieur à cette année, aucune cotisation n'est due ni manquante (cumul estimé, comptes par année, tableau de bord, modèle d'AG, appels de provisions) ; les appels déjà émis et les encaissements existants restent inchangés. Vide : comportement précédent, toutes les années. Le champ est exporté et réimporté par la sauvegarde.
+
 ## 2026.12.018 — 2026-12-12
 
 - Régularisation des charges : une saisie de rattrapage peut porter une échéance déjà passée (échéance réelle de l'appel) à condition qu'elle ne soit pas antérieure à l'approbation des comptes de l'exercice ; sinon refus 422 qui cite la date d'approbation. Le champ « Échéance du complément » accepte une date passée (minimum : date d'approbation) et affiche « Échéance passée : le complément sera immédiatement exigible et compté en retard. » L'appel échu entre dans les soldes et le recouvrement comme tout appel échu.

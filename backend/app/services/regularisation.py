@@ -29,6 +29,7 @@ from app.models.lot import Lot
 from app.models.mouvement import Mouvement
 from app.services import ensembles
 from app.services.country_rules import repartir_par_tantiemes
+from app.services.fonds_travaux import taux_fonds_travaux
 
 CATEGORIES_HORS_CHARGES = ("fonds_travaux", "travaux", "avance")   # avance : remboursement (services/avances.py)
 
@@ -137,7 +138,6 @@ def en_attente(db: Session, copro_id: int) -> list[dict]:
     from app.services import reprise
     from app.services.cles import depenses_reparties
     copro = db.get(Copropriete, copro_id)
-    taux = D(copro.fonds_travaux_taux_pct or 0) if copro is not None and copro.fonds_travaux_actif else D(0)
     lots = db.query(Lot).filter(Lot.copropriete_id == copro_id).order_by(Lot.id).all()
     groupes = ensembles.ensembles(db, copro_id, lots)
     b = reprise.base(db, copro_id)
@@ -165,6 +165,7 @@ def en_attente(db: Session, copro_id: int) -> list[dict]:
         ecarts = {k: arrondi(courantes.get(k, D(0)) + travaux_ens[k] - appele_ens[k]) for k in appele_ens}
         ecarts = {k: v for k, v in ecarts.items() if v != Decimal("0")}
 
+        taux = taux_fonds_travaux(copro, ex.annee)
         budget = arrondi(somme(D(l.montant or 0) for l in ex.budget_lines))
         ft_du = arrondi((budget if budget > 0 else c["total_charges_reelles"]) * taux / D(100))
         ft_appele = arrondi(somme(ft_appele_lot.values()))
