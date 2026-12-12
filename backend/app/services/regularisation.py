@@ -88,8 +88,13 @@ def creer(db: Session, ex, date_echeance: date) -> AppelFonds:
                                  "l'exercice par l'assemblée générale (décret n° 67-223, art. 6-2).")
     if appel_existant(db, ex) is not None:
         raise HTTPException(409, f"Les charges de l'exercice {ex.annee} sont déjà régularisées.")
-    if date_echeance < date.today():
-        raise HTTPException(422, "L'échéance de la régularisation ne peut pas être dans le passé.")
+    # Saisie de rattrapage : l'échéance peut être passée (le complément est porté au compte du
+    # copropriétaire à la date de l'approbation, décret n° 67-223, art. 6-2, 3°), mais jamais
+    # antérieure à cette approbation.
+    if date_echeance < ex.comptes_approuves_le:
+        raise HTTPException(422, "L'échéance de la régularisation ne peut pas être antérieure à "
+                                 "l'approbation des comptes de l'exercice "
+                                 f"({ex.comptes_approuves_le:%d/%m/%Y}).")
     c = calcul(db, ex)
     lignes = [l for l in c["lignes"] if l["ecart"] != Decimal("0")]
     if not lignes:

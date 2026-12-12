@@ -1,3 +1,7 @@
+## 2026.12.018 — 2026-12-12
+
+- Régularisation des charges : une saisie de rattrapage peut porter une échéance déjà passée (échéance réelle de l'appel) à condition qu'elle ne soit pas antérieure à l'approbation des comptes de l'exercice ; sinon refus 422 qui cite la date d'approbation. Le champ « Échéance du complément » accepte une date passée (minimum : date d'approbation) et affiche « Échéance passée : le complément sera immédiatement exigible et compté en retard. » L'appel échu entre dans les soldes et le recouvrement comme tout appel échu.
+
 ## 2026.12.017 — 2026-12-09
 
 - Information sur l'AG (onglet Convocation) : renvoi ciblé aux personnes choisies — liste complète des copropriétaires avec leur adresse actuelle, case à cocher et bouton « Renvoyer » par ligne (nouveau jeton, invitation et journal d'audit comme un renvoi normal), pour corriger une adresse sans renvoyer à tous ; envoi sans sélection inchangé.

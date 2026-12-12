@@ -143,11 +143,59 @@ def test_exercice_d_une_autre_copropriete(client, db, copro_a, copro_b, syndic_a
     assert client.get(_url(ex), headers=auth(token_b)).status_code == 404
 
 
-def test_echeance_passee_refusee(client, db, copro_a, syndic_a, token_a):
+def test_echeance_avant_approbation_refusee(client, db, copro_a, syndic_a, token_a):
+    """Une saisie de rattrapage peut porter une échéance passée, mais pas avant l'approbation des
+    comptes : le complément est porté au compte du copropriétaire à cette date (décret art. 6-2, 3°)."""
     ex, *_ = _exercice(db, copro_a)
-    r = client.post(_url(ex), json={"date_echeance": (AUJOURDHUI - timedelta(days=1)).isoformat()},
-                    headers=auth(token_a))
+    avant = ex.comptes_approuves_le - timedelta(days=1)
+    r = client.post(_url(ex), json={"date_echeance": avant.isoformat()}, headers=auth(token_a))
     assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert ex.comptes_approuves_le.strftime("%d/%m/%Y") in detail
+    assert "antérieure à l'approbation" in detail
+
+
+def test_echeance_passee_apres_approbation_acceptee(client, db, copro_a, syndic_a, token_a):
+    """Régularisation des charges 2022 saisie après coup : l'échéance réelle (déjà passée) est acceptée
+    dès lors qu'elle est postérieure à l'approbation des comptes."""
+    ex, *_ = _exercice(db, copro_a)                       # comptes approuvés il y a 5 jours
+    echeance = ex.comptes_approuves_le + timedelta(days=2)
+    assert echeance < AUJOURDHUI
+    r = client.post(_url(ex), json={"date_echeance": echeance.isoformat()}, headers=auth(token_a))
+    assert r.status_code == 200
+    appel = db.query(AppelFonds).filter(AppelFonds.regularisation_de_id == ex.id).one()
+    assert appel.date_echeance == echeance
+    assert appel.date_emission == AUJOURDHUI
+
+
+def test_appel_echu_compte_dans_le_solde_du(client, db, copro_a, syndic_a, token_a):
+    """L'appel de rattrapage échu est exigible : solde, arrière échu, ancienneté du retard et dashboard."""
+    from app.services.soldes import totaux_lot
+    ex, _, l2 = _exercice(db, copro_a)
+    echeance = ex.comptes_approuves_le + timedelta(days=2)
+    assert client.post(_url(ex), json={"date_echeance": echeance.isoformat()},
+                       headers=auth(token_a)).status_code == 200
+    d = client.get(f"/api/recouvrement/lot/{l2.id}", headers=auth(token_a)).json()
+    assert d["solde"] == 430                        # 400 de provisions + 20 de fonds + 10 de complément
+    assert d["arriere_echu"] == 430                 # les deux échéances sont passées
+    assert d["retard_depuis"] == date(ex.annee, 1, 15).isoformat()
+    assert d["statut"] == "en_retard"
+    # Les soldes (service partagé) et le récapitulatif du tableau de bord comptent le même montant.
+    assert totaux_lot(db, l2)["solde"] == 430
+    recap = client.get("/api/recap", headers=auth(token_a)).json()
+    assert sum(e["solde"] for e in recap["ensembles"]) == 1000   # lot 1 : 630 − 60 de crédit ; lot 2 : 430
+
+
+def test_echeance_future_non_echue(client, db, copro_a, syndic_a, token_a):
+    """Comportement inchangé pour une échéance future : le complément est dû mais pas encore échu."""
+    ex, _, l2 = _exercice(db, copro_a)
+    future = AUJOURDHUI + timedelta(days=30)
+    assert client.post(_url(ex), json={"date_echeance": future.isoformat()},
+                       headers=auth(token_a)).status_code == 200
+    d = client.get(f"/api/recouvrement/lot/{l2.id}", headers=auth(token_a)).json()
+    assert d["solde"] == 430
+    assert d["arriere_echu"] == 420                 # seule l'échéance du 15/01 est passée (400 + 20 de fonds)
+    assert d["retard_depuis"] == date(ex.annee, 1, 15).isoformat()
 
 
 def test_rien_a_regulariser(client, db, copro_a, syndic_a, token_a):
