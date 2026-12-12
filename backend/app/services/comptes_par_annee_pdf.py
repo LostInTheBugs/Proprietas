@@ -79,9 +79,9 @@ def tableau_pdf(copro, t: dict) -> BytesIO:
         rows.append(row)
 
     if t["avec_ajustement"]:
-        widths = [51 * mm, 22 * mm, 23 * mm, 25 * mm, 23 * mm, 30 * mm]
+        widths = [43 * mm, 21 * mm, 23 * mm, 25 * mm, 22 * mm, 40 * mm]
     else:
-        widths = [64 * mm, 26 * mm, 27 * mm, 26 * mm, 31 * mm]
+        widths = [56 * mm, 26 * mm, 26 * mm, 26 * mm, 40 * mm]
     table = Table(rows, colWidths=widths, repeatRows=1)
     table.setStyle(table_style())
     el += [table, Spacer(1, 8),
