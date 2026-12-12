@@ -72,6 +72,10 @@ export function ComptesParAnnee({ syndic }: { syndic: boolean }) {
           ))}
         </div>
         <span className="text-xs text-slate-500">{cumul ? `toutes les années jusqu'à ${annee}` : `exercice ${annee} seul`}</span>
+        <a href={`/api/comptes-par-annee/pdf?annee=${annee}&cumul=${cumul ? 1 : 0}`}
+          className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700">
+          📄 PDF
+        </a>
       </div>
 
       {/* Écran large : tableau. */}

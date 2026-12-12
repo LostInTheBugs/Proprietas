@@ -67,3 +67,27 @@ def calcul(db: Session, copro_id: int) -> dict:
     out.sort(key=lambda l: (l["nom"].lower(), l["lots"]))
     return {"annees": annees, "lignes": out}
 
+
+def tableau(d: dict, annee: int, cumul: bool) -> dict:
+    """Valeurs d'un copropriétaire pour l'année seule ou en cumul jusqu'à `annee`, comme l'écran
+    (components/ComptesParAnnee.tsx) : « aurait dû verser » = appelé + pas encore appelé,
+    « reste » = aurait dû verser − a versé (= solde + pas encore appelé)."""
+    lignes = []
+    champs = (*CHAMPS, "solde", "estime")
+    total = {k: D(0) for k in champs}
+    for ligne in d["lignes"]:
+        v = {k: D(0) for k in champs}
+        for a in ligne["annees"]:
+            if (a["annee"] <= annee) if cumul else (a["annee"] == annee):
+                for k in champs:
+                    v[k] += D(a[k])
+        v = {k: arrondi(x) for k, x in v.items()}
+        v["du"] = arrondi(v["appele"] + v["non_appele"])
+        for k in champs:
+            total[k] += v[k]
+        lignes.append({"nom": ligne["nom"], "lots": ligne["lots"], **v})
+    total = {k: arrondi(x) for k, x in total.items()}
+    total["du"] = arrondi(total["appele"] + total["non_appele"])
+    return {"annee": annee, "cumul": cumul, "lignes": lignes, "total": total,
+            "avec_ajustement": any(abs(l["non_appele"]) >= D("0.005") for l in lignes)}
+

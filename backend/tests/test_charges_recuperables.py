@@ -10,6 +10,10 @@ locataire et quelle part reste à sa charge.
 - Par copropriétaire et par année : détail par catégorie et par dépense, totaux récupérable / non récupérable ;
   PDF à remettre au locataire. Le syndic voit tout le monde ; un copropriétaire seulement lui-même.
 """
+from io import BytesIO
+
+from pypdf import PdfReader
+
 from app.core.security import create_access_token
 from app.models.mouvement import Mouvement
 from tests.conftest import auth
@@ -77,3 +81,24 @@ def test_annee_sans_exercice(client, db, copro_a, syndic_a, token_a):
     ex, *_ = _exercice(db, copro_a)
     d = _get(client, token_a, ex.annee - 5)
     assert all(x["total"] == 0 for x in d["lignes"])
+
+
+def test_pdf_detail_par_defaut_et_sans_detail(client, db, copro_a, syndic_a, token_a):
+    """Le détail des dépenses est inclus par défaut ; `detail=0` ne garde que le récapitulatif et les totaux."""
+    ex, l1, l2 = _exercice(db, copro_a)
+    url = f"/api/charges-recuperables/pdf?annee={ex.annee}&personne_id={l2.proprietaire_id}"
+
+    def texte(r):
+        assert r.status_code == 200 and r.headers["content-type"] == "application/pdf", r.text
+        assert r.content.startswith(b"%PDF")
+        return " ".join(" ".join((p.extract_text() or "") for p in PdfReader(BytesIO(r.content)).pages).split())
+
+    complet = texte(client.get(url, headers=auth(token_a)))
+    assert "Récapitulatif par nature de charges" in complet
+    assert "Détail des dépenses récupérables" in complet and "Montant total" in complet
+    assert "Débouchage lot 2" in complet and "2 410,00 €" in complet
+
+    resume = texte(client.get(url + "&detail=0", headers=auth(token_a)))
+    assert "Récapitulatif par nature de charges" in resume and "2 410,00 €" in resume
+    assert "Détail des dépenses récupérables" not in resume and "Montant total" not in resume
+    assert "Débouchage lot 2" not in resume

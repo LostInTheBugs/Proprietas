@@ -546,6 +546,25 @@ def comptes_par_annee(db: Session = Depends(get_db), user: User = Depends(get_cu
     return d
 
 
+@router.get("/comptes-par-annee/pdf")
+def comptes_par_annee_pdf(annee: int, cumul: int = 0, db: Session = Depends(get_db),
+                          user: User = Depends(get_current_user)):
+    """Export PDF de l'écran « Comptes par année » : année seule ou cumul, mêmes droits que l'API
+    (le syndic obtient tout le monde, un copropriétaire seulement sa ligne)."""
+    from app.services import comptes_par_annee as service
+    from app.services.comptes_par_annee_pdf import tableau_pdf
+    copro = get_or_create_copro(db, user)
+    d = service.calcul(db, copro.id)
+    if annee not in d["annees"]:
+        raise HTTPException(404, f"Aucun exercice {annee} dans cette copropriété.")
+    if user.role != "syndic":
+        d["lignes"] = [l for l in d["lignes"] if l["personne_id"] == user.id]
+    nom = f"comptes-par-annee-{annee}{'-cumul' if cumul else ''}.pdf"
+    return Response(tableau_pdf(copro, service.tableau(d, annee, bool(cumul))).getvalue(),
+                    media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{nom}"'})
+
+
 # ---------- Charges récupérables sur le locataire (décret n° 87-713) ----------
 def _charges_recuperables(db: Session, user: User, annee: int) -> tuple:
     from app.services import charges_recuperables
@@ -564,9 +583,10 @@ def charges_recuperables_annee(annee: int, db: Session = Depends(get_db), user: 
 
 
 @router.get("/charges-recuperables/pdf")
-def charges_recuperables_pdf(annee: int, personne_id: int, db: Session = Depends(get_db),
+def charges_recuperables_pdf(annee: int, personne_id: int, detail: int = 1, db: Session = Depends(get_db),
                              user: User = Depends(get_current_user)):
-    """Décompte des charges récupérables d'un copropriétaire, à remettre à son locataire (PDF)."""
+    """Décompte des charges récupérables d'un copropriétaire, à remettre à son locataire (PDF) ;
+    `detail=0` n'imprime que le récapitulatif et les totaux (détail des dépenses omis)."""
     from app.services.charges_recuperables_pdf import decompte_pdf
     if user.role != "syndic" and personne_id != user.id:
         raise HTTPException(403, "Vous ne pouvez télécharger que votre propre décompte.")
@@ -575,7 +595,7 @@ def charges_recuperables_pdf(annee: int, personne_id: int, db: Session = Depends
     if ligne is None:
         raise HTTPException(404, "Aucun lot de ce copropriétaire dans la copropriété.")
     nom = f"charges-recuperables-{annee}-lot-{'-'.join(ligne['lots'])}.pdf"
-    return Response(decompte_pdf(copro, annee, ligne).getvalue(), media_type="application/pdf",
+    return Response(decompte_pdf(copro, annee, ligne, detail=bool(detail)).getvalue(), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{nom}"'})
 
 
