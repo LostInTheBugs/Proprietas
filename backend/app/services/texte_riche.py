@@ -1,16 +1,26 @@
 """Texte détaillé d'une résolution : sous-ensemble HTML minimal, nettoyé, et rendu PDF.
 
 Le texte est saisi dans un éditeur visuel (gras, italique, souligné, listes à puces et
-numérotées, titre de niveau 3, retour à la ligne) et stocké en HTML limité à :
-``p``, ``br``, ``strong``, ``em``, ``u``, ``ul``, ``ol``, ``li``, ``h3`` — sans aucun attribut.
+numérotées, titre de niveau 3, retour à la ligne, tableaux simples) et stocké en HTML limité à :
+``p``, ``br``, ``strong``, ``em``, ``u``, ``ul``, ``ol``, ``li``, ``h3``, ``table``, ``thead``,
+``tbody``, ``tr``, ``th``, ``td`` — sans aucun attribut.
 
 Tout le reste est retiré à l'écriture (balises inconnues, attributs, scripts, styles) par
 ``nettoyer_texte_riche``. Un texte historique en clair (sans balise) est converti à la volée :
 ligne vide = nouveau paragraphe, retour à la ligne simple = ``<br/>``. Aucune migration de
 données n'est donc nécessaire.
 
+Règles des tableaux :
+- aucun attribut n'est conservé (colspan, rowspan, style, class, colwidth… sont retirés) ;
+- une cellule ne contient que du texte en ligne et des ``p``, ``br``, ``strong``, ``em``, ``u`` :
+  un tableau imbriqué, une liste ou un titre dans une cellule sont aplatis en texte ;
+- la structure est reconstruite quand c'est possible (``tbody`` ajouté, ``tr`` implicite pour des
+  cellules isolées) ; une balise de tableau orpheline (``tr`` hors tableau, ``td``/``th`` hors
+  ligne, ``thead``/``tbody`` hors tableau) est retirée et son texte est conservé ;
+- 50 lignes × 12 colonnes au maximum : au-delà, ``TableauTropGrand`` est levée (l'API répond 422).
+
 ``vers_flowables`` convertit le HTML nettoyé en paragraphes reportlab (gras, italique, souligné,
-puces et numéros) pour les PDF (PV notamment).
+puces et numéros, tableaux) pour les PDF (PV notamment).
 """
 from __future__ import annotations
 
@@ -19,25 +29,95 @@ from copy import copy
 from html import escape
 from html.parser import HTMLParser
 
-from reportlab.platypus import Paragraph
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
-from app.services.pdf_base import style
+from app.services.pdf_base import page_margins, style
 
-BALISES_AUTORISEES = ("p", "br", "strong", "em", "u", "ul", "ol", "li", "h3")
+BALISES_AUTORISEES = ("p", "br", "strong", "em", "u", "ul", "ol", "li", "h3",
+                      "table", "thead", "tbody", "tr", "th", "td")
+BALISES_CELLULE = ("p", "br", "strong", "em", "u")
 # Balises dont le contenu entier est jeté (pas seulement la balise).
 _CONTENU_RETIRE = ("script", "style", "iframe", "object", "embed", "template", "svg", "math",
                    "noscript", "title", "head", "form", "select", "textarea", "button")
+# Éléments structurants interdits dans une cellule : leur sous-arbre est aplati en texte.
+_APLATIR_CELLULE = ("table", "thead", "tbody", "tr", "td", "th", "ul", "ol", "li", "h3")
+MAX_LIGNES = 50
+MAX_COLONNES = 12
+
+
+class TableauTropGrand(ValueError):
+    """Tableau au-delà de la limite 50 lignes × 12 colonnes."""
+
+
+class _Noeud:
+    __slots__ = ("balise", "enfants")
+
+    def __init__(self, balise: str) -> None:
+        self.balise = balise
+        self.enfants: list = []
 
 
 class _Extracteur(HTMLParser):
-    """Réécrit le HTML en ne gardant que les balises autorisées, sans attribut."""
+    """Réécrit le HTML en arbre limité aux balises autorisées, sans attribut."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.morceaux: list[str] = []
-        self.ouvertes: list[str] = []   # balises autorisées non refermées
+        self.racine = _Noeud("racine")
+        self.pile = [self.racine]
         self.retirees: list[str] = []   # balises dont le contenu est en cours d'abandon
+        self.ignores: list[list] = []   # [balise, profondeur] : sous-arbre aplati en texte
         self.balise_vue = False
+
+    # ----- helpers -----
+
+    def _append(self, noeud: _Noeud) -> None:
+        self.pile[-1].enfants.append(noeud)
+        self.pile.append(noeud)
+
+    def _texte(self, morceau: str) -> None:
+        self.pile[-1].enfants.append(morceau)
+
+    def _espace(self) -> None:
+        """Sépare deux morceaux d'un contenu aplati (sinon les cellules se collent)."""
+        enfants = self.pile[-1].enfants
+        if not enfants:
+            return
+        dernier = enfants[-1]
+        if isinstance(dernier, str):
+            if dernier and not dernier.endswith(" "):
+                enfants.append(" ")
+        else:
+            enfants.append(" ")
+
+    def _dans_cellule(self) -> bool:
+        return any(n.balise in ("td", "th") for n in self.pile)
+
+    def _dans_table(self) -> bool:
+        return any(n.balise == "table" for n in self.pile)
+
+    def _index_table(self) -> int | None:
+        for i in range(len(self.pile) - 1, 0, -1):
+            if self.pile[i].balise == "table":
+                return i
+        return None
+
+    def _section(self) -> None:
+        """Garantit qu'un tableau ouvert a une section (tbody) courante."""
+        if self.pile[-1].balise == "table":
+            self._append(_Noeud("tbody"))
+
+    def _ligne_pour_cellule(self) -> None:
+        """Garantit une ligne (tr) ouverte dans le tableau courant."""
+        while len(self.pile) > 1 and self.pile[-1].balise not in ("table", "thead", "tbody", "tr"):
+            self.pile.pop()
+        if self.pile[-1].balise == "table":
+            self._section()
+        if self.pile[-1].balise in ("thead", "tbody"):
+            self._append(_Noeud("tr"))
+
+    # ----- événements HTMLParser -----
 
     def handle_starttag(self, tag, attrs):
         self.balise_vue = True
@@ -46,18 +126,94 @@ class _Extracteur(HTMLParser):
             return
         if self.retirees:
             return
+
+        # Sous-arbre en cours d'aplatissement dans une cellule.
+        if self.ignores:
+            if tag == self.ignores[-1][0]:
+                self.ignores[-1][1] += 1
+            if tag in ("td", "th", "tr", "li", "h3", "p"):
+                self._espace()
+            return
+
+        if tag == "table":
+            if self._dans_cellule() or self._dans_table():
+                # Tableau imbriqué : tout son contenu est aplati en texte dans la cellule.
+                self._espace()
+                self.ignores.append(["table", 1])
+                return
+            # Referme ce qui précède (un tableau est un bloc, jamais dans un p).
+            while len(self.pile) > 1 and self.pile[-1].balise in ("p", "strong", "em", "u", "h3", "li", "ul", "ol"):
+                self.pile.pop()
+            self._append(_Noeud("table"))
+            return
+
         if tag == "br":
-            self.morceaux.append("<br/>")
-        elif tag in BALISES_AUTORISEES:
-            self.ouvertes.append(tag)
-            self.morceaux.append(f"<{tag}>")
+            if self._dans_cellule() or not self._dans_table():
+                self.pile[-1].enfants.append(_Noeud("br"))
+            return
+
+        if tag in ("td", "th"):
+            if not self._dans_table():
+                # Cellule orpheline : balise retirée, son texte est conservé.
+                return
+            idx = self._index_table()
+            # Referme la cellule ouverte (et ses descendants) avant d'ouvrir la suivante.
+            while len(self.pile) > idx + 1 and self.pile[-1].balise not in ("table", "thead", "tbody", "tr", "td", "th"):
+                self.pile.pop()
+            if self.pile[-1].balise in ("td", "th"):
+                self.pile.pop()
+            self._ligne_pour_cellule()
+            self._append(_Noeud(tag))
+            return
+
+        if self._dans_cellule():
+            if tag in BALISES_CELLULE:
+                if tag == "p":
+                    # Un nouveau paragraphe referme le précédent dans la cellule.
+                    while len(self.pile) > 1 and self.pile[-1].balise not in ("td", "th"):
+                        self.pile.pop()
+                self._append(_Noeud(tag))
+            elif tag in ("thead", "tbody", "tr"):
+                # Balise structurante isolée dans une cellule : aplatie en texte.
+                self._espace()
+                self.ignores.append([tag, 1])
+            elif tag in _APLATIR_CELLULE:
+                self._espace()
+                self.ignores.append([tag, 1])
+            # Balise inconnue (span, a, font…) : transparente, le texte est conservé.
+            return
+
+        if self._dans_table():
+            # Hors cellule, dans un tableau : seules la structure de tableau est acceptée.
+            if tag in ("thead", "tbody"):
+                idx = self._index_table()
+                if idx is not None:
+                    del self.pile[idx + 1:]
+                self._append(_Noeud(tag))
+            elif tag == "tr":
+                idx = self._index_table()
+                if idx is not None:
+                    while len(self.pile) > idx + 1 and self.pile[-1].balise not in ("thead", "tbody"):
+                        self.pile.pop()
+                    if self.pile[-1].balise == "table":
+                        self._section()
+                    self._append(_Noeud("tr"))
+            return
+
+        # Hors tableau.
+        if tag in ("thead", "tbody", "tr", "td", "th"):
+            # Balise de tableau orpheline : retirée, son texte est conservé.
+            return
+        if tag in BALISES_AUTORISEES:
+            self._append(_Noeud(tag))
 
     def handle_startendtag(self, tag, attrs):
         self.balise_vue = True
-        if self.retirees or tag in _CONTENU_RETIRE:
+        if self.retirees or tag in _CONTENU_RETIRE or self.ignores:
             return
         if tag == "br":
-            self.morceaux.append("<br/>")
+            if self._dans_cellule() or not self._dans_table():
+                self.pile[-1].enfants.append(_Noeud("br"))
 
     def handle_endtag(self, tag):
         self.balise_vue = True
@@ -67,26 +223,71 @@ class _Extracteur(HTMLParser):
                     if self.retirees.pop() == tag:
                         break
             return
-        if self.retirees or tag not in BALISES_AUTORISEES or tag == "br":
+        if self.retirees:
             return
-        if tag in self.ouvertes:
-            while self.ouvertes:
-                fermee = self.ouvertes.pop()
-                self.morceaux.append(f"</{fermee}>")
-                if fermee == tag:
-                    break
+
+        if self.ignores:
+            if tag == self.ignores[-1][0]:
+                self.ignores[-1][1] -= 1
+                if self.ignores[-1][1] == 0:
+                    self.ignores.pop()
+                    self._espace()
+            elif tag in ("td", "th", "tr", "li", "h3", "p"):
+                self._espace()
+            return
+
+        if tag == "br":
+            return
+
+        if tag in ("table", "thead", "tbody", "tr", "td", "th"):
+            idx = self._index_table()
+            if idx is None:
+                return
+            if tag == "table":
+                del self.pile[idx:]
+                return
+            for i in range(len(self.pile) - 1, idx, -1):
+                if self.pile[i].balise == tag:
+                    del self.pile[i:]
+                    return
+            if tag in ("td", "th"):
+                # Fermeture d'une cellule : referme la cellule ouverte la plus proche.
+                for i in range(len(self.pile) - 1, idx, -1):
+                    if self.pile[i].balise in ("td", "th"):
+                        del self.pile[i:]
+                        return
+            return
+
+        if tag not in BALISES_AUTORISEES:
+            return
+        for i in range(len(self.pile) - 1, 0, -1):
+            if self.pile[i].balise == tag:
+                # Ne referme pas une balise à travers une cellule ou un tableau.
+                if any(self.pile[j].balise in ("table", "td", "th") for j in range(i + 1, len(self.pile))):
+                    return
+                del self.pile[i:]
+                return
 
     def handle_data(self, data):
         if self.retirees:
+            return
+        if self.ignores:
+            texte = re.sub(r"\s+", " ", escape(data, quote=False))
+            if texte.strip():
+                self._texte(texte)
+            elif texte == " " and "\n" not in data and "\t" not in data:
+                self._espace()
+            return
+        if self._dans_table() and not self._dans_cellule():
             return
         texte = re.sub(r"\s+", " ", escape(data, quote=False))
         if not texte.strip():
             # Espace entre deux morceaux en ligne (« <b>gras</b> <a>lien</a> ») : conservé ;
             # simple retour à la ligne entre deux blocs (sortie de l'éditeur) : ignoré.
             if texte == " " and "\n" not in data and "\t" not in data:
-                self.morceaux.append(" ")
+                self._texte(" ")
             return
-        self.morceaux.append(texte)
+        self._texte(texte)
 
 
 def _depuis_texte_brut(texte: str) -> str:
@@ -107,6 +308,58 @@ def _depuis_texte_brut(texte: str) -> str:
     )
 
 
+def _enfants_serialises(noeud: _Noeud) -> str:
+    morceaux = []
+    for enfant in noeud.enfants:
+        if isinstance(enfant, str):
+            morceaux.append(enfant)
+        elif enfant.balise == "br":
+            morceaux.append("<br/>")
+        else:
+            interieur = _enfants_serialises(enfant)
+            if enfant.balise == "table" and "<tr" not in interieur:
+                continue
+            if enfant.balise in ("td", "th"):
+                interieur = interieur.strip()
+            morceaux.append(f"<{enfant.balise}>{interieur}</{enfant.balise}>")
+    return "".join(morceaux)
+
+
+def _lignes_tableau(noeud: _Noeud) -> list[list[_Noeud]]:
+    """Lignes (listes de cellules td/th) d'un tableau, sections thead/tbody comprises."""
+    lignes: list[list[_Noeud]] = []
+    for enfant in noeud.enfants:
+        if isinstance(enfant, str):
+            continue
+        if enfant.balise in ("thead", "tbody"):
+            for tr in enfant.enfants:
+                if isinstance(tr, str) or tr.balise != "tr":
+                    continue
+                cellules = [c for c in tr.enfants if not isinstance(c, str) and c.balise in ("td", "th")]
+                lignes.append(cellules)
+        elif enfant.balise == "tr":
+            cellules = [c for c in enfant.enfants if not isinstance(c, str) and c.balise in ("td", "th")]
+            lignes.append(cellules)
+    return lignes
+
+
+def _verifier_taille(noeud: _Noeud) -> None:
+    for enfant in noeud.enfants:
+        if isinstance(enfant, str):
+            continue
+        if enfant.balise == "table":
+            lignes = _lignes_tableau(enfant)
+            colonnes = max((len(l) for l in lignes), default=0)
+            if len(lignes) > MAX_LIGNES or colonnes > MAX_COLONNES:
+                lignes_txt = f"{len(lignes)} ligne{'s' if len(lignes) > 1 else ''}"
+                colonnes_txt = f"{colonnes} colonne{'s' if colonnes > 1 else ''}"
+                raise TableauTropGrand(
+                    f"Le tableau ({lignes_txt} × {colonnes_txt}) dépasse la taille "
+                    f"maximale autorisée de {MAX_LIGNES} lignes × {MAX_COLONNES} colonnes."
+                )
+        _verifier_taille(enfant)
+
+
 def nettoyer_texte_riche(texte: str | None) -> str:
     """HTML limité aux balises autorisées ; texte en clair converti en paragraphes."""
     if not texte or not texte.strip():
@@ -116,22 +369,13 @@ def nettoyer_texte_riche(texte: str | None) -> str:
     extracteur.close()
     if not extracteur.balise_vue:
         return _depuis_texte_brut(texte)
-    while extracteur.ouvertes:
-        extracteur.morceaux.append(f"</{extracteur.ouvertes.pop()}>")
-    sortie = "".join(extracteur.morceaux).strip()
+    _verifier_taille(extracteur.racine)
+    sortie = _enfants_serialises(extracteur.racine).strip()
     # Un éditeur vide produit <p></p> : paragraphe sans contenu à retirer.
     return re.sub(r"<p></p>", "", sortie)
 
 
 # ---------- Rendu PDF (reportlab) ----------
-
-class _Noeud:
-    __slots__ = ("balise", "enfants")
-
-    def __init__(self, balise: str) -> None:
-        self.balise = balise
-        self.enfants: list = []
-
 
 class _Constructeur(HTMLParser):
     """Construit l'arbre du HTML NETTOYÉ (donc bien formé) pour le rendu PDF."""
@@ -214,6 +458,82 @@ def _liste(noeud: _Noeud, base, profondeur: int) -> list:
     return flux
 
 
+def _contenu_cellule(cellule: _Noeud) -> str:
+    """Contenu d'une cellule en balises inline reportlab (p séparés par <br/>)."""
+    morceaux = []
+    for enfant in cellule.enfants:
+        if isinstance(enfant, str):
+            morceaux.append(enfant)
+        elif enfant.balise == "p":
+            morceaux.append(_en_ligne(enfant.enfants))
+        elif enfant.balise == "br":
+            morceaux.append("<br/>")
+        else:
+            morceaux.append(_en_ligne([enfant]))
+    return "<br/>".join(m for m in morceaux if m.strip()).strip()
+
+
+def _table_flowables(noeud: _Noeud, base) -> list:
+    """Tableau reportlab : bordures fines, en-tête gras sur fond gris clair, découpage répété."""
+    lignes = _lignes_tableau(noeud)
+    if not lignes:
+        return []
+    lignes = [l for l in lignes if l]
+    if not lignes:
+        return []
+
+    # Lignes d'en-tête : section thead si présente, sinon lignes de tête uniquement faites de th.
+    entetes = 0
+    thead = next((e for e in noeud.enfants if not isinstance(e, str) and e.balise == "thead"), None)
+    if thead is not None:
+        entetes = sum(1 for tr in thead.enfants
+                      if not isinstance(tr, str) and tr.balise == "tr"
+                      and any(not isinstance(c, str) and c.balise in ("td", "th") for c in tr.enfants))
+    else:
+        for ligne in lignes:
+            if ligne and all(c.balise == "th" for c in ligne):
+                entetes += 1
+            else:
+                break
+
+    nb_colonnes = max(len(l) for l in lignes)
+    marges = page_margins()
+    dispo = A4[0] - marges["leftMargin"] - marges["rightMargin"]
+    largeur = dispo / nb_colonnes
+
+    style_cellule = copy(base)
+    style_cellule.spaceBefore = 0
+    style_cellule.spaceAfter = 0
+    style_entete = copy(style_cellule)
+    style_entete.fontName = "DejaVu-Bold"
+
+    donnees = []
+    for rang, ligne in enumerate(lignes):
+        cellules = []
+        est_entete = rang < entetes
+        for cellule in ligne:
+            texte = _contenu_cellule(cellule)
+            gras = est_entete or cellule.balise == "th"
+            cellules.append(Paragraph(texte or "&nbsp;", style_entete if gras else style_cellule))
+        while len(cellules) < nb_colonnes:
+            cellules.append(Paragraph("&nbsp;", style_cellule))
+        donnees.append(cellules)
+
+    tableau = Table(donnees, colWidths=[largeur] * nb_colonnes, repeatRows=entetes, hAlign="LEFT")
+    etat = TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cccccc")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ])
+    if entetes:
+        etat.add("BACKGROUND", (0, 0), (-1, entetes - 1), colors.HexColor("#e8e8e8"))
+    tableau.setStyle(etat)
+    return [tableau, Spacer(1, 4)]
+
+
 def _rendre(enfants: list, base) -> list:
     flux: list = []
     tampon: list = []
@@ -245,6 +565,9 @@ def _rendre(enfants: list, base) -> list:
         elif enfant.balise in ("ul", "ol"):
             vider()
             flux.extend(_liste(enfant, base, 0))
+        elif enfant.balise == "table":
+            vider()
+            flux.extend(_table_flowables(enfant, base))
         else:
             tampon.append(enfant)
     vider()

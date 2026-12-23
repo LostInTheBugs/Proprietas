@@ -4,9 +4,14 @@ Le stockage est un sous-ensemble HTML limité (p, br, strong, em, u, ul, ol, li,
 Un texte historique en clair est converti à la volée (ligne vide = paragraphe, retour à la ligne
 simple = <br/>). Le PV reportlab rend les listes avec des puces et les numéros.
 """
+from io import BytesIO
+
+import pytest
+from pypdf import PdfReader
+
 from app.models.ag import AG, Resolution
 from app.services.pv_pdf import generer_pv_pdf
-from app.services.texte_riche import nettoyer_texte_riche, vers_flowables
+from app.services.texte_riche import TableauTropGrand, nettoyer_texte_riche, vers_flowables
 from tests.conftest import auth
 from tests.test_pdf import _pdf_non_vide, _setup, _texte_pdf
 
@@ -20,10 +25,10 @@ def test_balises_autorisees_conservees():
 def test_balises_interdites_et_attributs_retires():
     sale = ('<div class="x"><p style="color:red" onclick="evil()">Bonjour <span>monde</span> '
             '<a href="http://exemple.fr" target="_blank">lien</a></p>'
-            '<table><tr><td>cellule</td></tr></table><img src="x" onerror="alert(1)"></div>')
+            '<img src="x" onerror="alert(1)"></div>')
     propre = nettoyer_texte_riche(sale)
-    assert propre == "<p>Bonjour monde lien</p>cellule"
-    for interdit in ("div", "span", "table", "td", "img", "href", "style", "onclick", "onerror", "class", "src"):
+    assert propre == "<p>Bonjour monde lien</p>"
+    for interdit in ("div", "span", "img", "href", "style", "onclick", "onerror", "class", "src"):
         assert interdit not in propre
 
 
@@ -96,3 +101,108 @@ def test_pv_pdf_texte_mis_en_forme(client, token_a, db, copro_a):
     assert "Étape un" in extrait and "Étape deux" in extrait
     for balise in ("<strong>", "<li>", "<ul>", "<h3>", "<p>"):
         assert balise not in extrait, f"balise brute dans le PDF : {balise}"
+
+
+def test_tableau_conserve_sans_attributs():
+    html = ('<table style="width:100%" class="x" border="1"><colgroup><col width="80"></colgroup>'
+            '<thead><tr><th style="background:red" colspan="2" rowspan="2" class="c" colwidth="80">'
+            'Désignation</th></tr></thead><tbody><tr style="font-weight:bold"><td colspan="2" '
+            'style="color:red" data-x="1"><p>Un <strong>texte</strong></p></td></tr></tbody></table>')
+    propre = nettoyer_texte_riche(html)
+    assert propre == ('<table><thead><tr><th>Désignation</th></tr></thead>'
+                      '<tbody><tr><td><p>Un <strong>texte</strong></p></td></tr></tbody></table>')
+    for attribut in ("style", "class", "colspan", "rowspan", "colwidth", "border", "data-x",
+                     "background", "width"):
+        assert attribut not in propre, f"attribut conservé : {attribut}"
+
+
+def test_tableau_structure_reconstruite():
+    assert nettoyer_texte_riche("<table><tr><td>A</td><td>B</td></tr></table>") == (
+        "<table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>")
+    assert nettoyer_texte_riche("<table><td>A</td><td>B</td></table>") == (
+        "<table><tbody><tr><td>A</td><td>B</td></tr></tbody></table>")
+
+
+def test_tableau_imbrique_aplati_en_texte():
+    html = ('<table><tbody><tr><td>Avant<table><tbody><tr><td>X</td><td>Y</td></tr>'
+            '</tbody></table>Après</td></tr></tbody></table>')
+    propre = nettoyer_texte_riche(html)
+    assert propre == "<table><tbody><tr><td>Avant X Y Après</td></tr></tbody></table>"
+    assert propre.count("<table") == 1
+
+
+def test_liste_et_titre_dans_cellule_aplatis_en_texte():
+    html = ('<table><tbody><tr><td><ul><li>Un</li><li>Deux</li></ul>'
+            '<h3>Titre</h3></td></tr></tbody></table>')
+    assert nettoyer_texte_riche(html) == '<table><tbody><tr><td>Un Deux Titre</td></tr></tbody></table>'
+
+
+def test_tr_orphelin_retire_et_texte_conserve():
+    propre = nettoyer_texte_riche("<p>Avant</p><tr><td>Cellule</td></tr><p>Après</p>")
+    assert propre == "<p>Avant</p>Cellule<p>Après</p>"
+    assert "<tr" not in propre and "<td" not in propre
+    propre = nettoyer_texte_riche("<thead><tr><td>X</td></tr></thead><td>Seul</td><p>Y</p>")
+    assert propre == "XSeul<p>Y</p>"
+
+
+def test_tableau_limite_directe():
+    valide = ("<table><tbody>" + "".join(
+        "<tr>" + "".join(f"<td>{j}</td>" for j in range(12)) + "</tr>" for _ in range(50))
+        + "</tbody></table>")
+    propre = nettoyer_texte_riche(valide)
+    assert propre.count("<tr>") == 50
+    trop_lignes = valide.replace("<tbody>", "<tbody><tr><td>x</td></tr>", 1)
+    with pytest.raises(TableauTropGrand, match="51 lignes"):
+        nettoyer_texte_riche(trop_lignes)
+    trop_colonnes = ("<table><tbody><tr>" + "".join(f"<td>{j}</td>" for j in range(13))
+                     + "</tr></tbody></table>")
+    with pytest.raises(TableauTropGrand, match="13 colonnes"):
+        nettoyer_texte_riche(trop_colonnes)
+
+
+def test_api_refuse_tableau_trop_grand_en_422(client, token_a, db, copro_a):
+    h = auth(token_a)
+    ag = client.post("/api/ag", json={"date": "2026-06-15", "type_ag": "annuelle"}, headers=h).json()
+    corps = {"numero": 1, "libelle": "Travaux", "majorite": "art24", "nature": "autre",
+             "exercice_id": None, "cle_id": None, "mandat_mois": None, "mandat_personnes": None}
+    trop_lignes = ("<table><tbody>" + "".join(
+        "<tr>" + "".join(f"<td>{j}</td>" for j in range(12)) + "</tr>" for _ in range(51))
+        + "</tbody></table>")
+    r = client.post(f"/api/ag/{ag['id']}/resolutions", json={**corps, "texte": trop_lignes}, headers=h)
+    assert r.status_code == 422, r.text
+    assert "50 lignes" in r.json()["detail"] and "12 colonnes" in r.json()["detail"]
+    trop_colonnes = ("<table><tbody><tr>" + "".join(f"<td>{j}</td>" for j in range(13))
+                     + "</tr></tbody></table>")
+    r = client.post(f"/api/ag/{ag['id']}/resolutions", json={**corps, "texte": trop_colonnes}, headers=h)
+    assert r.status_code == 422, r.text
+    assert "13 colonnes" in r.json()["detail"]
+    valide = ("<table><tbody>" + "".join(
+        "<tr>" + "".join(f"<td>{j}</td>" for j in range(12)) + "</tr>" for _ in range(50))
+        + "</tbody></table>")
+    r = client.post(f"/api/ag/{ag['id']}/resolutions", json={**corps, "texte": valide}, headers=h)
+    assert r.status_code in (200, 201), r.text
+    assert r.json()["texte"].count("<tr>") == 50
+
+
+def test_pv_pdf_tableau_sur_deux_pages(client, token_a, db, copro_a):
+    _p, _lot, _ex, _appel, ag, res = _setup(client, token_a, db, copro_a)
+    h = auth(token_a)
+    lignes = "".join(f"<tr><td>Poste {i:02d}</td><td>{i * 100} €</td></tr>" for i in range(1, 46))
+    texte = ('<table><thead><tr><th>Poste de charge</th><th>Montant</th></tr></thead>'
+             f'<tbody>{lignes}</tbody></table>')
+    r = client.put(f"/api/resolutions/{res['id']}", json={
+        "numero": 1, "libelle": "Approbation des comptes", "texte": texte, "majorite": "art25",
+        "nature": "autre", "exercice_id": None, "cle_id": None,
+        "mandat_mois": None, "mandat_personnes": None}, headers=h)
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    data = _pdf_non_vide(generer_pv_pdf(copro_a, db.get(AG, ag["id"]), db))
+    lecteur = PdfReader(BytesIO(data))
+    assert len(lecteur.pages) >= 2
+    pages = [" ".join((page.extract_text() or "").split()) for page in lecteur.pages]
+    avec_entete = [i for i, texte_page in enumerate(pages) if "Poste de charge Montant" in texte_page]
+    assert len(avec_entete) >= 2, "l'en-tête du tableau est répété sur la page suivante"
+    assert any("Poste 45" in texte_page for texte_page in pages)
+    joint = " ".join(pages)
+    for balise in ("<table", "<td", "<th", "colspan"):
+        assert balise not in joint

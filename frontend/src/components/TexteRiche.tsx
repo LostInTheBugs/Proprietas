@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 
 /**
  * Texte détaillé d'une résolution : sous-ensemble HTML limité (p, br, strong, em, u, ul, ol, li, h3),
@@ -12,8 +13,21 @@ export function TexteRiche({ html, className = "" }: { html: string; className?:
 }
 
 // Éditeur Tiptap (MIT) : barre d'outils limitée aux besoins des résolutions — gras, italique,
-// souligné, listes à puces et numérotées, titre (niveau 3 seulement), paragraphe, retour à la ligne.
-// Tout le reste est désactivé : ni tableau, ni image, ni couleur, ni lien, ni titre de niveau 1/2.
+// souligné, listes à puces et numérotées, titre (niveau 3 seulement), paragraphe, retour à la ligne,
+// tableaux simples. Tout le reste est désactivé : ni image, ni couleur, ni lien, ni titre 1/2,
+// ni fusion de cellules, ni redimensionnement des colonnes.
+// La fusion (mergeCells/splitCell/mergeOrSplit) est neutralisée dans les commandes de l'extension.
+const TableSansFusion = Table.extend({
+  addCommands() {
+    return {
+      ...this.parent?.(),
+      mergeCells: () => () => false,
+      splitCell: () => () => false,
+      mergeOrSplit: () => () => false,
+    } as any;
+  },
+});
+
 const EXTENSIONS = [
   StarterKit.configure({
     heading: { levels: [3] },
@@ -25,6 +39,10 @@ const EXTENSIONS = [
     link: false,
     trailingNode: false,
   }),
+  TableSansFusion.configure({ resizable: false, lastColumnResizable: false }),
+  TableRow,
+  TableHeader,
+  TableCell,
 ];
 
 function BoutonOutil({ actif, titre, attribut, onClick, children }: {
@@ -111,6 +129,41 @@ export function EditeurTexteRiche({ value, onChange, label = "Texte détaillé" 
               onClick={() => editor.chain().focus().setHardBreak().run()}>
               ↵ Ligne
             </BoutonOutil>
+            <span className="mx-1 h-4 w-px bg-slate-200" />
+            <BoutonOutil actif={editor.isActive("table")} titre="Insérer un tableau 3×3 avec ligne d'en-tête"
+              attribut="tableau"
+              onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>
+              Tableau
+            </BoutonOutil>
+            {editor.isActive("table") && (
+              <>
+                <BoutonOutil actif={false} titre="Ajouter une ligne" attribut="tableau-ajouter-ligne"
+                  onClick={() => editor.chain().focus().addRowAfter().run()}>
+                  + Ligne
+                </BoutonOutil>
+                <BoutonOutil actif={false} titre="Supprimer la ligne" attribut="tableau-supprimer-ligne"
+                  onClick={() => editor.chain().focus().deleteRow().run()}>
+                  − Ligne
+                </BoutonOutil>
+                <BoutonOutil actif={false} titre="Ajouter une colonne" attribut="tableau-ajouter-colonne"
+                  onClick={() => editor.chain().focus().addColumnAfter().run()}>
+                  + Colonne
+                </BoutonOutil>
+                <BoutonOutil actif={false} titre="Supprimer la colonne" attribut="tableau-supprimer-colonne"
+                  onClick={() => editor.chain().focus().deleteColumn().run()}>
+                  − Colonne
+                </BoutonOutil>
+                <BoutonOutil actif={editor.isActive("tableHeader")} titre="Basculer la ligne d'en-tête"
+                  attribut="tableau-entete"
+                  onClick={() => editor.chain().focus().toggleHeaderRow().run()}>
+                  En-tête
+                </BoutonOutil>
+                <BoutonOutil actif={false} titre="Supprimer le tableau" attribut="tableau-supprimer"
+                  onClick={() => editor.chain().focus().deleteTable().run()}>
+                  Suppr. tableau
+                </BoutonOutil>
+              </>
+            )}
           </>
         )}
       </div>
