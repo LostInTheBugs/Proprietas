@@ -5,6 +5,8 @@ Un texte historique en clair est converti à la volée (ligne vide = paragraphe,
 simple = <br/>). Le PV reportlab rend les listes avec des puces et les numéros.
 """
 import re
+import time
+import tracemalloc
 from io import BytesIO
 
 import pytest
@@ -12,7 +14,8 @@ from pypdf import PdfReader
 
 from app.models.ag import AG, Resolution
 from app.services.pv_pdf import generer_pv_pdf
-from app.services.texte_riche import TableauTropGrand, nettoyer_texte_riche, vers_flowables
+from app.services.texte_riche import (TableauTropGrand, nettoyer_texte_riche,
+                                      nettoyer_texte_riche_lisible, vers_flowables)
 from tests.conftest import auth
 from tests.test_pdf import _pdf_non_vide, _setup, _texte_pdf
 
@@ -261,3 +264,107 @@ def test_tableau_colspan_valeur_invalide_compte_pour_un():
     propre = nettoyer_texte_riche(html)
     assert "colspan" not in propre
     assert _cellules_par_ligne(propre) == [["A", "B", ""], ["C", "D", "E"]]
+
+
+def _tableau(lignes: int, colonnes: int) -> str:
+    return ("<table><tbody>" + "".join(
+        "<tr>" + "".join(f"<td>{j}</td>" for j in range(colonnes)) + "</tr>" for _ in range(lignes))
+        + "</tbody></table>")
+
+
+def test_tableau_adversarial_refuse_en_moins_d_une_seconde():
+    """Une ligne de 5 000 cellules colspan=12 puis 5 000 lignes : refus immédiat, sans explosion."""
+    html = ("<table><tbody><tr>" + "".join('<td colspan="12">x</td>' for _ in range(5000))
+            + "</tr>" + "".join("<tr><td>y</td></tr>" for _ in range(5000)) + "</tbody></table>")
+    debut = time.perf_counter()
+    with pytest.raises(TableauTropGrand):
+        nettoyer_texte_riche(html)
+    duree = time.perf_counter() - debut
+    # Pic memoire mesure a part : tracemalloc ralentit le parseur et fausserait le chronometre.
+    tracemalloc.start()
+    with pytest.raises(TableauTropGrand):
+        nettoyer_texte_riche(html)
+    _courant, pic = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    print(f"adversarial: duree={duree:.4f}s pic={pic / 1024 / 1024:.2f} Mo")
+    assert duree < 1.0, f"{duree:.3f} s pour un tableau adversarial"
+    assert pic < 20 * 1024 * 1024, f"pic memoire {pic / 1024 / 1024:.1f} Mo"
+
+
+def test_51_lignes_ou_13_colonnes_refusees():
+    with pytest.raises(TableauTropGrand, match="51 lignes"):
+        nettoyer_texte_riche(_tableau(51, 12))
+    with pytest.raises(TableauTropGrand, match="13 colonnes"):
+        nettoyer_texte_riche(_tableau(1, 13))
+
+
+def test_rowspan_qui_cree_la_51e_ligne_refuse():
+    html = ("<table><tbody>" + "".join("<tr><td>x</td></tr>" for _ in range(49))
+            + '<tr><td rowspan="2">y</td></tr></tbody></table>')
+    with pytest.raises(TableauTropGrand, match="51 lignes"):
+        nettoyer_texte_riche(html)
+
+
+def test_tableau_50x12_accepte():
+    propre = nettoyer_texte_riche(_tableau(50, 12))
+    assert propre.count("<tr>") == 50
+    assert propre.count("<td>") == 600
+
+
+def test_plus_de_20_tableaux_refuse():
+    table = "<table><tbody><tr><td>A</td></tr></tbody></table>"
+    assert nettoyer_texte_riche("<p>x</p>" + table * 20).count("<table") == 20
+    with pytest.raises(TableauTropGrand, match="20 tableaux"):
+        nettoyer_texte_riche("<p>x</p>" + table * 21)
+
+
+def test_nettoyer_texte_riche_lisible_retire_les_tableaux():
+    trop = ("<p>Avant</p>" + _tableau(51, 12) + "<p>Apres</p>")
+    relu = nettoyer_texte_riche_lisible(trop)
+    assert relu == "<p>Avant</p><p>Apres</p>", relu
+    assert vers_flowables(trop)  # le PV ne leve pas
+    assert nettoyer_texte_riche_lisible("<p>Normal</p>") == "<p>Normal</p>"
+
+
+def test_api_refuse_texte_trop_long_en_422(client, token_a, db, copro_a):
+    h = auth(token_a)
+    ag = client.post("/api/ag", json={"date": "2026-06-15", "type_ag": "annuelle"}, headers=h).json()
+    corps = {"numero": 1, "libelle": "Travaux", "majorite": "art24", "nature": "autre",
+             "exercice_id": None, "cle_id": None, "mandat_mois": None, "mandat_personnes": None}
+    r = client.post(f"/api/ag/{ag['id']}/resolutions",
+                    json={**corps, "texte": "<p>" + "a" * 100_000 + "</p>"}, headers=h)
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    message = detail if isinstance(detail, str) else " ".join(str(x.get("msg", "")) for x in detail)
+    assert "trop long" in message and "100 000" in message, r.text
+    r = client.post(f"/api/ag/{ag['id']}/resolutions",
+                    json={**corps, "texte": "<p>" + "a" * 99_990 + "</p>"}, headers=h)
+    assert r.status_code in (200, 201), r.text
+
+
+def test_lecture_texte_trop_grand_en_base_sans_erreur_500(client, token_a, db, copro_a):
+    h = auth(token_a)
+    ag = client.post("/api/ag", json={"date": "2026-06-15", "type_ag": "annuelle"}, headers=h).json()
+    r = client.post(f"/api/ag/{ag['id']}/resolutions",
+                    json={"numero": 1, "libelle": "Travaux", "texte": "<p>Ok</p>", "majorite": "art24"},
+                    headers=h)
+    assert r.status_code in (200, 201), r.text
+    db.expire_all()
+    res = db.get(Resolution, r.json()["id"])
+    res.texte = "<p>Avant</p>" + _tableau(51, 12) + "<p>Apres</p>"
+    db.commit()
+    rep = client.get("/api/ag", headers=h)
+    assert rep.status_code == 200, rep.text
+    relue = next(x for a in rep.json() if a["id"] == ag["id"] for x in a["resolutions"] if x["id"] == res.id)
+    assert "<table" not in relue["texte"]
+    assert "Avant" in relue["texte"] and "Apres" in relue["texte"]
+
+
+def test_pv_pdf_texte_trop_grand_ne_casse_pas(client, token_a, db, copro_a):
+    _p, _lot, _ex, _appel, ag, res = _setup(client, token_a, db, copro_a)
+    db.expire_all()
+    obj = db.get(Resolution, res["id"])
+    obj.texte = _tableau(51, 12)
+    db.commit()
+    data = _pdf_non_vide(generer_pv_pdf(copro_a, db.get(AG, ag["id"]), db))
+    assert data.startswith(b"%PDF")

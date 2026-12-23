@@ -123,7 +123,7 @@ def etat(db: Session, ag: AG, user: User) -> dict:
     res = calculer_statut_resolution(r, lots, votes)
     return {
         "resolution": {"id": r.id, "numero": r.numero, "libelle": r.libelle,
-                       "texte": texte_riche.nettoyer_texte_riche(r.texte),
+                       "texte": texte_riche.nettoyer_texte_riche_lisible(r.texte),
                        "majorite": r.majorite, "ouvert_le": r.vote_ouvert_le},
         "peut_voter": peut_voter(db, ag, user),
         "mes_lots": mes_lots(db, ag, r, user),

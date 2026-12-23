@@ -22,7 +22,12 @@ Règles des tableaux :
 - la structure est reconstruite quand c'est possible (``tbody`` ajouté, ``tr`` implicite pour des
   cellules isolées) ; une balise de tableau orpheline (``tr`` hors tableau, ``td``/``th`` hors
   ligne, ``thead``/``tbody`` hors tableau) est retirée et son texte est conservé ;
-- 50 lignes × 12 colonnes au maximum : au-delà, ``TableauTropGrand`` est levée (l'API répond 422).
+- 50 lignes × 12 colonnes au maximum et 20 tableaux au plus par texte : les dimensions sont
+  contrôlées PENDANT la reconstruction (lignes rencontrées ou créées par un rowspan, position de
+  colonne), avant toute allocation de la grille — un tableau démesuré est refusé sans explosion
+  mémoire ; ``TableauTropGrand`` est levée (l'API répond 422) ;
+- à la LECTURE (écran, vote en ligne, PV), ``nettoyer_texte_riche_lisible`` ne lève jamais : un
+  texte déjà stocké hors limites est rendu sans ses tableaux, le reste est conservé.
 
 ``vers_flowables`` convertit le HTML nettoyé en paragraphes reportlab (gras, italique, souligné,
 puces et numéros, tableaux) pour les PDF (PV notamment).
@@ -50,6 +55,7 @@ _CONTENU_RETIRE = ("script", "style", "iframe", "object", "embed", "template", "
 _APLATIR_CELLULE = ("table", "thead", "tbody", "tr", "td", "th", "ul", "ol", "li", "h3")
 MAX_LIGNES = 50
 MAX_COLONNES = 12
+MAX_TABLEAUX = 20
 
 
 class TableauTropGrand(ValueError):
@@ -382,9 +388,9 @@ def _defusionner_tableau(table: _Noeud) -> None:
         if enfant.balise in ("thead", "tbody"):
             for ligne in enfant.enfants:
                 if not isinstance(ligne, str) and ligne.balise == "tr":
-                    lignes.append((enfant, ligne))
+                    _ajouter_ligne(lignes, enfant, ligne)
         elif enfant.balise == "tr":
-            lignes.append((None, enfant))
+            _ajouter_ligne(lignes, None, enfant)
     if not lignes:
         return
 
@@ -397,6 +403,12 @@ def _defusionner_tableau(table: _Noeud) -> None:
         for cellule in cellules:
             while (i, colonne) in grille:
                 colonne += 1
+            # Contrôle AVANT toute allocation : une position hors 12 colonnes ou une ligne créée
+            # par un rowspan au-delà de 50 refuse le tableau sans construire la grille.
+            if colonne + cellule.colspan > MAX_COLONNES:
+                raise TableauTropGrand(_message_trop_grand(colonnes=colonne + cellule.colspan))
+            if i + cellule.rowspan > MAX_LIGNES:
+                raise TableauTropGrand(_message_trop_grand(lignes=i + cellule.rowspan))
             for dr in range(cellule.rowspan):
                 for dc in range(cellule.colspan):
                     if dr == 0 and dc == 0:
@@ -427,30 +439,61 @@ def _defusionner_tableau(table: _Noeud) -> None:
         ligne.enfants = [c if c is not None else _Noeud(type_vide) for c in presentes]
 
 
-def _defusionner_tableaux(noeud: _Noeud) -> None:
+def _message_trop_grand(lignes: int | None = None, colonnes: int | None = None) -> str:
+    """Message 422, même formulation que le contrôle final quand les deux dimensions sont connues."""
+    if lignes is not None and colonnes is not None:
+        lignes_txt = f"{lignes} ligne{'s' if lignes > 1 else ''}"
+        colonnes_txt = f"{colonnes} colonne{'s' if colonnes > 1 else ''}"
+        return (f"Le tableau ({lignes_txt} × {colonnes_txt}) dépasse la taille "
+                f"maximale autorisée de {MAX_LIGNES} lignes × {MAX_COLONNES} colonnes.")
+    if lignes is not None:
+        return (f"Le tableau ({lignes} lignes) dépasse la taille maximale autorisée de "
+                f"{MAX_LIGNES} lignes × {MAX_COLONNES} colonnes.")
+    return (f"Le tableau ({colonnes} colonnes) dépasse la taille maximale autorisée de "
+            f"{MAX_LIGNES} lignes × {MAX_COLONNES} colonnes.")
+
+
+def _message_trop_de_tableaux() -> str:
+    return f"Le texte compte plus de {MAX_TABLEAUX} tableaux : {MAX_TABLEAUX} au maximum."
+
+
+def _ajouter_ligne(lignes: list, section: _Noeud | None, ligne: _Noeud) -> None:
+    """Recense une ligne en refusant la 51e AVANT de construire la grille."""
+    if len(lignes) >= MAX_LIGNES:
+        raise TableauTropGrand(_message_trop_grand(lignes=MAX_LIGNES + 1))
+    lignes.append((section, ligne))
+
+
+def _defusionner_tableaux(noeud: _Noeud, compteur: list[int] | None = None) -> None:
+    if compteur is None:
+        compteur = [0]
     for enfant in noeud.enfants:
         if isinstance(enfant, str):
             continue
         if enfant.balise == "table":
+            compteur[0] += 1
+            if compteur[0] > MAX_TABLEAUX:
+                raise TableauTropGrand(_message_trop_de_tableaux())
             _defusionner_tableau(enfant)
-        _defusionner_tableaux(enfant)
+        _defusionner_tableaux(enfant, compteur)
 
 
-def _verifier_taille(noeud: _Noeud) -> None:
+def _verifier_taille(noeud: _Noeud, compteur: list[int] | None = None) -> None:
+    """Filet de sécurité après reconstruction : dimensions finales et nombre de tableaux."""
+    if compteur is None:
+        compteur = [0]
     for enfant in noeud.enfants:
         if isinstance(enfant, str):
             continue
         if enfant.balise == "table":
+            compteur[0] += 1
+            if compteur[0] > MAX_TABLEAUX:
+                raise TableauTropGrand(_message_trop_de_tableaux())
             lignes = _lignes_tableau(enfant)
             colonnes = max((len(l) for l in lignes), default=0)
             if len(lignes) > MAX_LIGNES or colonnes > MAX_COLONNES:
-                lignes_txt = f"{len(lignes)} ligne{'s' if len(lignes) > 1 else ''}"
-                colonnes_txt = f"{colonnes} colonne{'s' if colonnes > 1 else ''}"
-                raise TableauTropGrand(
-                    f"Le tableau ({lignes_txt} × {colonnes_txt}) dépasse la taille "
-                    f"maximale autorisée de {MAX_LIGNES} lignes × {MAX_COLONNES} colonnes."
-                )
-        _verifier_taille(enfant)
+                raise TableauTropGrand(_message_trop_grand(lignes=len(lignes), colonnes=colonnes))
+        _verifier_taille(enfant, compteur)
 
 
 def nettoyer_texte_riche(texte: str | None) -> str:
@@ -467,6 +510,36 @@ def nettoyer_texte_riche(texte: str | None) -> str:
     sortie = _enfants_serialises(extracteur.racine).strip()
     # Un éditeur vide produit <p></p> : paragraphe sans contenu à retirer.
     return re.sub(r"<p></p>", "", sortie)
+
+
+def _sans_tableaux(noeud: _Noeud) -> None:
+    """Retire les tableaux (contenu compris) d'un arbre : repli d'affichage."""
+    noeud.enfants = [e for e in noeud.enfants if isinstance(e, str) or e.balise != "table"]
+    for enfant in noeud.enfants:
+        if not isinstance(enfant, str):
+            _sans_tableaux(enfant)
+
+
+def nettoyer_texte_riche_lisible(texte: str | None) -> str:
+    """Nettoyage à la LECTURE (écran, vote en ligne, PV) : ne lève jamais sur la taille.
+
+    Un texte déjà stocké qui dépasse les limites (tableau de plus de 50 × 12, plus de 20
+    tableaux) ne doit pas faire tomber la page qui l'affiche : ses tableaux sont retirés et le
+    reste du texte est nettoyé et échappé comme d'habitude. Le texte en base n'est pas modifié.
+    """
+    try:
+        return nettoyer_texte_riche(texte)
+    except TableauTropGrand:
+        if not texte or not texte.strip():
+            return ""
+        extracteur = _Extracteur()
+        extracteur.feed(texte)
+        extracteur.close()
+        if not extracteur.balise_vue:
+            return _depuis_texte_brut(texte)
+        _sans_tableaux(extracteur.racine)
+        sortie = _enfants_serialises(extracteur.racine).strip()
+        return re.sub(r"<p></p>", "", sortie)
 
 
 # ---------- Rendu PDF (reportlab) ----------
@@ -669,8 +742,11 @@ def _rendre(enfants: list, base) -> list:
 
 
 def vers_flowables(texte: str | None, style_nom: str = "small", **kw) -> list:
-    """Paragraphes reportlab d'un texte détaillé (HTML nettoyé ou texte en clair historique)."""
-    propre = nettoyer_texte_riche(texte)
+    """Paragraphes reportlab d'un texte détaillé (HTML nettoyé ou texte en clair historique).
+
+    Passe par ``nettoyer_texte_riche_lisible`` : un texte stocké hors limites ne casse pas le PV.
+    """
+    propre = nettoyer_texte_riche_lisible(texte)
     if not propre:
         return []
     constructeur = _Constructeur()

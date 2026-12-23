@@ -13,6 +13,9 @@ from app.services.country_rules import NATURES_RESOLUTION, TYPES_AG, TYPES_LOT
 # 422 si non fini / hors limites. Les schémas de SORTIE restent en float (nombres JSON).
 # Décret n° 67-223 du 17 mars 1967, art. 9 : convocation notifiée au moins 21 jours avant l'AG.
 DELAI_CONVOCATION_JOURS = 21
+# Texte détaillé d'une résolution : un tableau de 50 × 12 compte 600 cellules ; 100 000 caractères
+# laissent plus de 160 caractères par cellule, balises et paragraphes compris.
+MAX_TEXTE_RESOLUTION = 100_000
 
 # Alias de type : dans `date: Optional[date] = None`, la valeur par défaut est affectée AVANT l'évaluation
 # de l'annotation dans le corps de la classe — `date` vaudrait alors None. L'alias garde le vrai type.
@@ -1156,7 +1159,7 @@ class VoteIn(BaseModel):
 class ResolutionIn(BaseModel):
     numero: int = 1
     libelle: str
-    texte: str = ""
+    texte: str = Field("", max_length=MAX_TEXTE_RESOLUTION)
     majorite: str = "art24"
     # autre | budget | approbation_comptes (budget et comptes : jamais en consultation écrite)
     nature: str = "autre"
@@ -1168,6 +1171,14 @@ class ResolutionIn(BaseModel):
     # adoptée, la résolution enregistre le mandat (services/mandats.py).
     mandat_mois: Optional[int] = None
     mandat_personnes: Optional[List[int]] = None
+
+    @field_validator("texte", mode="before")
+    @classmethod
+    def _texte_longueur(cls, v):
+        if isinstance(v, str) and len(v) > MAX_TEXTE_RESOLUTION:
+            maximum = f"{MAX_TEXTE_RESOLUTION:,}".replace(",", " ")
+            raise ValueError(f"Le texte détaillé est trop long : {len(v)} caractères, {maximum} au maximum.")
+        return v
 
     @field_validator("nature")
     @classmethod
