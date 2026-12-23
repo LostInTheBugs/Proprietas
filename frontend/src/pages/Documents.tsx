@@ -222,15 +222,22 @@ export default function Documents() {
               {Object.entries(CAT_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
             <Input label="Libellé" value={libelle} onChange={(e) => setLibelle(e.target.value)} placeholder={file?.name ?? "Contrat assurance 2026"} className="min-w-56 flex-1" />
-            <label className="block flex-1 text-sm">
+            <div className="w-full min-w-0 text-sm sm:w-auto sm:flex-1">
               <span className="mb-1 block font-medium text-slate-600">Fichier</span>
               <input
+                id="document-fichier"
                 type="file"
-                required
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-                className="block w-full text-sm text-slate-500 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-indigo-700 hover:file:bg-indigo-100"
+                className="sr-only"
               />
-            </label>
+              <label
+                htmlFor="document-fichier"
+                className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+              >
+                <span className="shrink-0 rounded-md bg-indigo-50 px-2 py-1 text-sm font-medium text-indigo-700">Choisir un fichier</span>
+                <span className="min-w-0 flex-1 truncate" data-nom-fichier>{file?.name ?? "Aucun fichier choisi"}</span>
+              </label>
+            </div>
             <Button type="submit" disabled={busy || !file}>{busy ? "Envoi…" : "Uploader"}</Button>
           </form>
           {!dossierCourant && (
