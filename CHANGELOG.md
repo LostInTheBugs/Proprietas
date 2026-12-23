@@ -1,4 +1,4 @@
-## À venir
+## 2026.12.026 — 2026-12-23
 
 - Texte détaillé d'une résolution : la limite d'un tableau (50 lignes × 12 colonnes) et le nombre de tableaux (20 au plus par texte) sont contrôlés PENDANT la reconstruction, et non plus après : une ligne de milliers de cellules `colspan=12` ou de nombreuses lignes sont refusées en 422 sans explosion mémoire ni processeur. Le texte détaillé est limité à 100 000 caractères (refus 422 en français). Un texte déjà stocké qui dépasserait ces limites reste affichable (ordre du jour, vote en ligne, PV) : ses tableaux sont retirés à l'affichage et le reste est conservé.
 
