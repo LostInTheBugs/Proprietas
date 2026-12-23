@@ -23,6 +23,8 @@ from decimal import Decimal as D
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.services import texte_riche
+
 from app.core.money import arrondi, somme
 from app.models.ag import AG, Resolution
 from app.models.exercice import BudgetLine, Exercice
@@ -185,7 +187,8 @@ def ajouter(db: Session, copro, ag: AG, codes: list[str], jour: date | None = No
     crees = []
     for r in choisies:
         numero += 1
-        res = Resolution(ag_id=ag.id, numero=numero, libelle=r["libelle"], texte=r["texte"], majorite=r["majorite"],
+        res = Resolution(ag_id=ag.id, numero=numero, libelle=r["libelle"],
+                         texte=texte_riche.nettoyer_texte_riche(r["texte"]), majorite=r["majorite"],
                          nature=r["nature"], exercice_id=r["exercice_id"],
                          mandat_mois=36 if r["nature"] == "syndic" else None)
         db.add(res)

@@ -5,6 +5,7 @@ import type { Exercice, Majorite, Resolution } from "../../types";
 import { useCles } from "../../components/Cles";
 import { useMandats } from "../../components/Mandats";
 import { HORS_CONSULTATION, NATURES } from "./etapes";
+import { EditeurTexteRiche } from "../../components/TexteRiche";
 
 export default function ResolutionModal({ agId, initial, majorites, consultation, onClose, onSaved, onError }: {
   agId: number; initial?: Resolution; majorites: Record<string, Majorite>; consultation: boolean;
@@ -110,15 +111,10 @@ export default function ResolutionModal({ agId, initial, majorites, consultation
           </p>
         )}
         <Input label="Libellé" value={libelle} onChange={(e) => setLibelle(e.target.value)} placeholder="Approbation des comptes de l'exercice précédent" />
-        <label className="block text-sm">
+        <div className="block text-sm">
           <span className="mb-1 block font-medium text-slate-600">Texte détaillé (optionnel)</span>
-          <textarea
-            value={texte}
-            onChange={(e) => setTexte(e.target.value)}
-            rows={3}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
-        </label>
+          <EditeurTexteRiche value={texte} onChange={setTexte} label="Texte détaillé de la résolution" />
+        </div>
         {majorite && majorites[majorite] && (
           <p className="text-xs text-slate-500">{majorites[majorite].description}</p>
         )}

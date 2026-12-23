@@ -24,6 +24,10 @@ def register_fonts():
     pdfmetrics.registerFont(TTFont("DejaVu", os.path.join(_FONTS_DIR, "DejaVuSans.ttf")))
     pdfmetrics.registerFont(TTFont("DejaVu-Bold", os.path.join(_FONTS_DIR, "DejaVuSans-Bold.ttf")))
     pdfmetrics.registerFont(TTFont("DejaVu-Oblique", os.path.join(_FONTS_DIR, "DejaVuSans-Oblique.ttf")))
+    # Famille pour les balises <b>, <i> des Paragraph reportlab (texte détaillé des résolutions).
+    # Pas de gras-italique embarqué : il retombe sur le gras.
+    pdfmetrics.registerFontFamily("DejaVu", normal="DejaVu", bold="DejaVu-Bold",
+                                  italic="DejaVu-Oblique", boldItalic="DejaVu-Bold")
     _fonts_registered = True
 
 
