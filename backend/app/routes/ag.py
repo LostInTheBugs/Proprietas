@@ -43,7 +43,7 @@ def _resolution_out(db: Session, r: Resolution) -> ResolutionOut:
     resultat = calculer_statut_resolution(r, lots, votes)
     return ResolutionOut(
         id=r.id, ag_id=r.ag_id, numero=r.numero, libelle=r.libelle,
-        texte=texte_riche.nettoyer_texte_riche(r.texte), majorite=r.majorite, nature=r.nature or "autre", exercice_id=r.exercice_id,
+        texte=texte_riche.nettoyer_texte_riche_lisible(r.texte), majorite=r.majorite, nature=r.nature or "autre", exercice_id=r.exercice_id,
         statut=r.statut,
         second_vote_de_id=r.second_vote_de_id, amendee=bool(r.amendee), cle_id=r.cle_id,
         cle_nom=r.cle.nom if r.cle is not None else "",
