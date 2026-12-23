@@ -12,6 +12,11 @@ données n'est donc nécessaire.
 
 Règles des tableaux :
 - aucun attribut n'est conservé (colspan, rowspan, style, class, colwidth… sont retirés) ;
+- les fusions sont défusionnées et non supprimées : une cellule ``colspan=n`` devient la cellule
+  d'origine suivie de ``n-1`` cellules vides du même type (``th``/``td``), une cellule
+  ``rowspan=n`` insère une cellule vide à la même position dans les ``n-1`` lignes suivantes ;
+  seules les valeurs entières de 1 à 12 comptent (toute autre valeur vaut 1) ; chaque ligne est
+  ensuite complétée de cellules vides jusqu'au nombre maximal de colonnes (tableau rectangulaire) ;
 - une cellule ne contient que du texte en ligne et des ``p``, ``br``, ``strong``, ``em``, ``u`` :
   un tableau imbriqué, une liste ou un titre dans une cellule sont aplatis en texte ;
 - la structure est reconstruite quand c'est possible (``tbody`` ajouté, ``tr`` implicite pour des
@@ -52,11 +57,13 @@ class TableauTropGrand(ValueError):
 
 
 class _Noeud:
-    __slots__ = ("balise", "enfants")
+    __slots__ = ("balise", "enfants", "colspan", "rowspan")
 
     def __init__(self, balise: str) -> None:
         self.balise = balise
         self.enfants: list = []
+        self.colspan = 1
+        self.rowspan = 1
 
 
 class _Extracteur(HTMLParser):
@@ -163,7 +170,14 @@ class _Extracteur(HTMLParser):
             if self.pile[-1].balise in ("td", "th"):
                 self.pile.pop()
             self._ligne_pour_cellule()
-            self._append(_Noeud(tag))
+            cellule = _Noeud(tag)
+            # colspan/rowspan sont lus AVANT de perdre les attributs : ils pilotent la défusion.
+            attributs: dict[str, str | None] = {}
+            for nom, valeur in attrs:
+                attributs.setdefault(nom.lower(), valeur)
+            cellule.colspan = _valeur_span(attributs.get("colspan"))
+            cellule.rowspan = _valeur_span(attributs.get("rowspan"))
+            self._append(cellule)
             return
 
         if self._dans_cellule():
@@ -343,6 +357,85 @@ def _lignes_tableau(noeud: _Noeud) -> list[list[_Noeud]]:
     return lignes
 
 
+def _valeur_span(valeur: str | None) -> int:
+    """colspan/rowspan : seul un entier de 1 à 12 compte, toute autre valeur vaut 1."""
+    if valeur is None:
+        return 1
+    valeur = valeur.strip()
+    if not re.fullmatch(r"[0-9]+", valeur):
+        return 1
+    nombre = int(valeur)
+    return nombre if 1 <= nombre <= MAX_COLONNES else 1
+
+
+def _defusionner_tableau(table: _Noeud) -> None:
+    """Défusionne colspan/rowspan sur la grille, puis complète le tableau en rectangle.
+
+    Chaque cellule fusionnée garde son contenu dans la cellule d'origine ; les autres cases de
+    la fusion deviennent des cellules vides du même type (th/td). Les positions sont calculées
+    sur une grille : une cellule qui suit saute les cases déjà occupées par un rowspan.
+    """
+    lignes: list[tuple[_Noeud | None, _Noeud]] = []
+    for enfant in table.enfants:
+        if isinstance(enfant, str):
+            continue
+        if enfant.balise in ("thead", "tbody"):
+            for ligne in enfant.enfants:
+                if not isinstance(ligne, str) and ligne.balise == "tr":
+                    lignes.append((enfant, ligne))
+        elif enfant.balise == "tr":
+            lignes.append((None, enfant))
+    if not lignes:
+        return
+
+    grille: dict[tuple[int, int], _Noeud] = {}
+    derniere_ligne = len(lignes) - 1
+    derniere_colonne = -1
+    for i, (_section, ligne) in enumerate(lignes):
+        cellules = [c for c in ligne.enfants if not isinstance(c, str) and c.balise in ("td", "th")]
+        colonne = 0
+        for cellule in cellules:
+            while (i, colonne) in grille:
+                colonne += 1
+            for dr in range(cellule.rowspan):
+                for dc in range(cellule.colspan):
+                    if dr == 0 and dc == 0:
+                        grille[(i, colonne)] = cellule
+                    else:
+                        grille[(i + dr, colonne + dc)] = _Noeud(cellule.balise)
+                    derniere_ligne = max(derniere_ligne, i + dr)
+                    derniere_colonne = max(derniere_colonne, colonne + dc)
+            colonne += cellule.colspan
+    if derniere_colonne < 0:
+        return
+    nb_colonnes = derniere_colonne + 1
+
+    # Un rowspan qui déborde de la dernière ligne crée les lignes manquantes.
+    section_fin = lignes[-1][0]
+    while len(lignes) <= derniere_ligne:
+        ligne = _Noeud("tr")
+        if section_fin is not None:
+            section_fin.enfants.append(ligne)
+        else:
+            table.enfants.append(ligne)
+        lignes.append((section_fin, ligne))
+
+    for i, (_section, ligne) in enumerate(lignes):
+        presentes = [grille.get((i, colonne)) for colonne in range(nb_colonnes)]
+        occupees = [c for c in presentes if c is not None]
+        type_vide = "th" if occupees and all(c.balise == "th" for c in occupees) else "td"
+        ligne.enfants = [c if c is not None else _Noeud(type_vide) for c in presentes]
+
+
+def _defusionner_tableaux(noeud: _Noeud) -> None:
+    for enfant in noeud.enfants:
+        if isinstance(enfant, str):
+            continue
+        if enfant.balise == "table":
+            _defusionner_tableau(enfant)
+        _defusionner_tableaux(enfant)
+
+
 def _verifier_taille(noeud: _Noeud) -> None:
     for enfant in noeud.enfants:
         if isinstance(enfant, str):
@@ -369,6 +462,7 @@ def nettoyer_texte_riche(texte: str | None) -> str:
     extracteur.close()
     if not extracteur.balise_vue:
         return _depuis_texte_brut(texte)
+    _defusionner_tableaux(extracteur.racine)
     _verifier_taille(extracteur.racine)
     sortie = _enfants_serialises(extracteur.racine).strip()
     # Un éditeur vide produit <p></p> : paragraphe sans contenu à retirer.

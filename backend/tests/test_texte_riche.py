@@ -4,6 +4,7 @@ Le stockage est un sous-ensemble HTML limité (p, br, strong, em, u, ul, ol, li,
 Un texte historique en clair est converti à la volée (ligne vide = paragraphe, retour à la ligne
 simple = <br/>). Le PV reportlab rend les listes avec des puces et les numéros.
 """
+import re
 from io import BytesIO
 
 import pytest
@@ -105,9 +106,10 @@ def test_pv_pdf_texte_mis_en_forme(client, token_a, db, copro_a):
 
 def test_tableau_conserve_sans_attributs():
     html = ('<table style="width:100%" class="x" border="1"><colgroup><col width="80"></colgroup>'
-            '<thead><tr><th style="background:red" colspan="2" rowspan="2" class="c" colwidth="80">'
-            'Désignation</th></tr></thead><tbody><tr style="font-weight:bold"><td colspan="2" '
-            'style="color:red" data-x="1"><p>Un <strong>texte</strong></p></td></tr></tbody></table>')
+            '<thead><tr><th style="background:red" class="c" colwidth="80">'
+            'Désignation</th></tr></thead><tbody><tr style="font-weight:bold">'
+            '<td style="color:red" data-x="1"><p>Un <strong>texte</strong></p></td>'
+            '</tr></tbody></table>')
     propre = nettoyer_texte_riche(html)
     assert propre == ('<table><thead><tr><th>Désignation</th></tr></thead>'
                       '<tbody><tr><td><p>Un <strong>texte</strong></p></td></tr></tbody></table>')
@@ -206,3 +208,56 @@ def test_pv_pdf_tableau_sur_deux_pages(client, token_a, db, copro_a):
     joint = " ".join(pages)
     for balise in ("<table", "<td", "<th", "colspan"):
         assert balise not in joint
+
+
+def _cellules_par_ligne(propre: str):
+    """Cellules (td/th) de chaque ligne d'un tableau nettoyé, dans l'ordre."""
+    return [re.findall(r"<t[dh]>(.*?)</t[dh]>", ligne)
+            for ligne in re.findall(r"<tr>(.*?)</tr>", propre)]
+
+
+def test_tableau_excel_colspan_defusionne():
+    """Tableau collé depuis Excel : le colspan est défusionné sans décaler les valeurs."""
+    html = ('<table><tbody>'
+            '<tr><td colspan="2">Poste de travaux</td><td>Montant</td></tr>'
+            '<tr><td>Ravalement facade</td><td>12 000 €</td><td>2027</td></tr>'
+            "<tr><td>Peinture cage d'escalier</td><td>3 500 €</td><td>2027</td></tr>"
+            '<tr><td>TOTAL</td><td colspan="2"><strong>15 500 €</strong></td></tr>'
+            '</tbody></table>')
+    propre = nettoyer_texte_riche(html)
+    assert "colspan" not in propre and "rowspan" not in propre
+    lignes = _cellules_par_ligne(propre)
+    assert [len(ligne) for ligne in lignes] == [3, 3, 3, 3]
+    assert lignes == [
+        ["Poste de travaux", "", "Montant"],
+        ["Ravalement facade", "12 000 €", "2027"],
+        ["Peinture cage d'escalier", "3 500 €", "2027"],
+        ["TOTAL", "<strong>15 500 €</strong>", ""],
+    ]
+
+
+def test_tableau_rowspan_defusionne():
+    html = ('<table><tbody>'
+            '<tr><td rowspan="2">Poste</td><td>A</td><td>1</td></tr>'
+            '<tr><td>B</td><td>2</td></tr>'
+            '<tr><td>C</td><td>3</td><td>4</td></tr>'
+            '</tbody></table>')
+    assert _cellules_par_ligne(nettoyer_texte_riche(html)) == [
+        ["Poste", "A", "1"],
+        ["", "B", "2"],
+        ["C", "3", "4"],
+    ]
+    # Un rowspan qui dépasse la dernière ligne crée la ligne manquante.
+    assert _cellules_par_ligne(nettoyer_texte_riche(
+        '<table><tbody><tr><td rowspan="2">Seul</td><td>X</td></tr></tbody></table>')) == [
+        ["Seul", "X"], ["", ""]]
+
+
+def test_tableau_colspan_valeur_invalide_compte_pour_un():
+    html = ('<table><tbody>'
+            '<tr><td colspan="abc">A</td><td>B</td></tr>'
+            '<tr><td colspan="99">C</td><td>D</td><td>E</td></tr>'
+            '</tbody></table>')
+    propre = nettoyer_texte_riche(html)
+    assert "colspan" not in propre
+    assert _cellules_par_ligne(propre) == [["A", "B", ""], ["C", "D", "E"]]
