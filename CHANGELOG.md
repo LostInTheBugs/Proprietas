@@ -1,3 +1,8 @@
+## 2026.12.022 — 2026-12-23
+
+- Votes en AG : la saisie se fait par copropriétaire et non plus lot par lot. Une tuile par propriétaire porte son nom, la liste de ses lots (lot principal puis annexes, « Lots 10, 3, 5 ») et le total de ses tantièmes pour la clé de la résolution ; un clic Pour / Contre / Abst. enregistre la même voix sur tous ses lots votants (art. 22 de la loi 65-557, une voix par quote-part). Les lots sans propriétaire gardent leur propre tuile. Quand les lots d'un copropriétaire portent des voix différentes (anciennes données), la tuile l'indique (« mixte ») et le clic les remet toutes d'accord.
+- Historique : le « Détail des votes » d'une résolution terminée est regroupé par copropriétaire — une ligne par propriétaire avec ses lots, ses tantièmes cumulés et son vote (ou « Mixte » si ses lots diffèrent, détail au survol) ; un lot sans propriétaire reste sur sa ligne. Le pied indique le nombre de copropriétaires votants et de lots.
+
 ## 2026.12.021 — 2026-12-12
 
 - Comptes par année : bouton « PDF » à côté des contrôles de l'écran, qui exporte exactement l'affichage — année choisie, mode « Année seule » ou « Cumul » — avec une ligne par copropriétaire (appelé, pas encore appelé s'il est non nul, aurait dû verser, a versé, reste en « doit X € » / « crédit X € » / « à jour ») et la ligne Total, en-tête de la copropriété, de l'exercice et du mode, date d'édition. Mêmes droits que l'API : le syndic obtient tout le monde, un copropriétaire seulement sa ligne. Même moteur et même style que le décompte des charges récupérables.

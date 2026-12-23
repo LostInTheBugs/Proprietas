@@ -5,6 +5,43 @@ import { useCles } from "../../components/Cles";
 import { BoutonVoteEnLigne } from "../../components/VoteEnDirect";
 import { NATURES } from "./etapes";
 
+/** Tri « nature » des numéros de lot (« 3 » avant « 10 »). */
+function numeroFr(a: string, b: string): number {
+  return a.localeCompare(b, "fr", { numeric: true });
+}
+
+/** Lot principal d'un lot (lui-même s'il n'est pas une annexe). */
+function racineLot(lot: Lot, parId: Map<number, Lot>): Lot {
+  let p = lot;
+  const vus = new Set<number>([lot.id]);
+  while (p.lot_principal_id != null && !vus.has(p.lot_principal_id)) {
+    const parent = parId.get(p.lot_principal_id);
+    if (!parent) break;
+    vus.add(parent.id);
+    p = parent;
+  }
+  return p;
+}
+
+/** Lots d'un copropriétaire : lot principal d'abord, puis ses annexes, par numéro (« Lots 10, 3, 5 »). */
+function ordonnerLots(lots: Lot[], parId: Map<number, Lot>): Lot[] {
+  const rang = (l: Lot) => {
+    const r = racineLot(l, parId);
+    return [r.numero, l.id === r.id ? "0" : "1", l.numero];
+  };
+  return [...lots].sort((a, b) => {
+    const ra = rang(a), rb = rang(b);
+    return numeroFr(ra[0], rb[0]) || numeroFr(ra[1], rb[1]) || numeroFr(ra[2], rb[2]);
+  });
+}
+
+/** « Lot 3 » ou « Lots 10, 3, 5 ». */
+function libelleLots(lots: Lot[]): string {
+  if (lots.length === 0) return "—";
+  if (lots.length === 1) return `Lot ${lots[0].numero}`;
+  return `Lots ${lots.map((l) => l.numero).join(", ")}`;
+}
+
 export default function ResolutionCard({ r, lots, total, majorites, isSyndic, seance, aUnSecondVote, lecture = false, onEdit, onChanged, onError }: {
   r: Resolution; lots: Lot[]; total: number; majorites: Record<string, Majorite>;
   isSyndic: boolean; seance: boolean; aUnSecondVote: boolean;
@@ -28,6 +65,36 @@ export default function ResolutionCard({ r, lots, total, majorites, isSyndic, se
   const pct = base > 0 ? (res ? (res.pour / base) * 100 : 0) : 0;
   const majorite = majorites[r.majorite];
 
+  // Saisie par copropriétaire (art. 22 de la loi 65-557 : chaque copropriétaire a autant de voix
+  // que de quotes-parts) : une tuile par propriétaire, regroupant tous ses lots votants. Un lot
+  // sans propriétaire reste seul sur sa tuile. Les vendeurs (anciens propriétaires) n'ont plus de
+  // lot : ils n'apparaissent donc pas.
+  const parId = new Map(lots.map((l) => [l.id, l]));
+  const groupes: { cle: string; nom: string; lots: Lot[]; tantiemes: number }[] = [];
+  const parCle = new Map<string, (typeof groupes)[number]>();
+  for (const lot of votants) {
+    const cleGroupe = lot.proprietaire_id != null ? `p${lot.proprietaire_id}` : `lot${lot.id}`;
+    let g = parCle.get(cleGroupe);
+    if (!g) {
+      g = {
+        cle: cleGroupe,
+        nom: lot.proprietaire_id != null ? (lot.proprietaire_nom || `Compte #${lot.proprietaire_id}`) : "Sans propriétaire",
+        lots: [], tantiemes: 0,
+      };
+      parCle.set(cleGroupe, g);
+      groupes.push(g);
+    }
+    g.lots.push(lot);
+    g.tantiemes += lot.tantiemes;
+  }
+  for (const g of groupes) g.lots = ordonnerLots(g.lots, parId);
+
+  /** Voix commune aux lots du groupe, ou « mixte » si ses lots ont des voix différentes. */
+  function voixDuGroupe(g: { lots: Lot[] }): string {
+    const voix = new Set(g.lots.map((l) => r.votes.find((x) => x.lot_id === l.id)?.voix ?? "null"));
+    return voix.size === 1 ? [...voix][0] : "mixte";
+  }
+
   async function secondVote() {
     try {
       await api.post(`/resolutions/${r.id}/second-vote`);
@@ -43,9 +110,12 @@ export default function ResolutionCard({ r, lots, total, majorites, isSyndic, se
     } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
   }
 
-  async function vote(lotId: number, voix: string) {
+  /** Une voix pour tous les lots votants du copropriétaire (remet d'accord des voix mixtes). */
+  async function vote(groupe: { lots: Lot[] }, voix: string) {
     try {
-      await api.post(`/resolutions/${r.id}/votes`, { lot_id: lotId, voix });
+      for (const lot of groupe.lots) {
+        await api.post(`/resolutions/${r.id}/votes`, { lot_id: lot.id, voix });
+      }
       await api.post(`/resolutions/${r.id}/calculer`);
       onChanged();
     } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
@@ -129,19 +199,23 @@ export default function ResolutionCard({ r, lots, total, majorites, isSyndic, se
       )}
       {!lecture && isSyndic && (
         <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
-          {votants.map((lot) => {
-            const v = r.votes.find((x) => x.lot_id === lot.id);
-            const current = v?.voix ?? "null";
+          {groupes.map((g) => {
+            const current = voixDuGroupe(g);
             return (
-              <div key={lot.id} className="rounded border border-slate-200 p-1.5">
-                <p className="mb-1 text-center text-xs font-semibold text-slate-600">
-                  Lot {lot.numero} <span className="font-normal text-slate-500">({lot.tantiemes}‰)</span>
+              <div key={g.cle} data-tuile={g.cle} data-lots={g.lots.map((l) => l.numero).join(",")}
+                   className="rounded border border-slate-200 p-1.5">
+                <p className="text-center text-xs font-semibold text-slate-700">{g.nom}</p>
+                <p className="mb-1 text-center text-[11px] text-slate-500" title={`${g.tantiemes} millièmes`}>
+                  {libelleLots(g.lots)} <span className="tabular-nums">({g.tantiemes}‰)</span>
+                  {current === "mixte" && (
+                    <span className="ml-1 font-medium text-amber-600" title="Voix différentes selon ses lots : un clic les remet d'accord">mixte</span>
+                  )}
                 </p>
                 <div className="grid grid-cols-3 gap-0.5 text-center">
                   {(["pour", "contre", "abstention"] as const).map((voix) => (
                     <button
                       key={voix}
-                      onClick={() => vote(lot.id, voix)}
+                      onClick={() => vote(g, voix)}
                       className={`rounded py-1 text-[11px] font-medium transition-colors ${
                         current === voix
                           ? voix === "pour"
@@ -165,49 +239,78 @@ export default function ResolutionCard({ r, lots, total, majorites, isSyndic, se
   );
 }
 
-const LIBELLE_VOIX: Record<string, string> = { pour: "Pour", contre: "Contre", abstention: "Abstention" };
+const LIBELLE_VOIX: Record<string, string> = { pour: "Pour", contre: "Contre", abstention: "Abstention", "null": "Non exprimé" };
 
 /**
- * Détail des votes d'une résolution terminée, en lecture seule : un vote par lot (numéro et
- * tantièmes), tel que l'API le renvoie (`votes[].lot_id` + `lot_id.voix`). Aucune donnée
- * supplémentaire n'est demandée au serveur ; les lots viennent de `GET /api/lots`, déjà public
- * aux membres de la copropriété. Un lot sans vote n'a pas de ligne : le total non exprimé est
- * calculé sur la base de référence du moteur (`resultat.total`).
+ * Détail des votes d'une résolution terminée, en lecture seule : une ligne par copropriétaire
+ * (ses lots votants regroupés, tantièmes cumulés), comme la saisie de la séance — un lot sans
+ * propriétaire reste seul sur sa ligne. Les votes viennent de l'API (`votes[].lot_id` + `voix`),
+ * les propriétaires de `GET /api/lots` ; aucun appel supplémentaire. Un lot sans vote n'a pas
+ * de ligne : le total non exprimé est calculé sur la base de référence du moteur (`resultat.total`).
  */
 function DetailVotes({ r, lots, base }: { r: Resolution; lots: Lot[]; base: number }) {
   const parLot = new Map(lots.map((l) => [l.id, l]));
-  const lignes = [...r.votes].sort((a, b) => {
-    const na = parLot.get(a.lot_id)?.numero ?? "";
-    const nb = parLot.get(b.lot_id)?.numero ?? "";
-    return na.localeCompare(nb, "fr", { numeric: true });
-  });
+  type Ligne = {
+    cle: string; nom: string; lots: Lot[]; tantiemes: number;
+    voix: Set<string>; detail: { lot: string; voix: string }[];
+  };
+  const parCle = new Map<string, Ligne>();
+  for (const v of r.votes) {
+    const lot = parLot.get(v.lot_id);
+    const pid = lot?.proprietaire_id ?? null;
+    const cle = pid != null ? `p${pid}` : `lot${v.lot_id}`;
+    let ligne = parCle.get(cle);
+    if (!ligne) {
+      ligne = {
+        cle,
+        nom: pid != null ? (lot?.proprietaire_nom || `Compte #${pid}`) : "Sans propriétaire",
+        lots: [], tantiemes: 0, voix: new Set<string>(), detail: [],
+      };
+      parCle.set(cle, ligne);
+    }
+    if (lot) {
+      ligne.lots.push(lot);
+      ligne.tantiemes += lot.tantiemes;
+    }
+    ligne.voix.add(v.voix);
+    ligne.detail.push({ lot: lot ? `Lot ${lot.numero}` : `Lot ${v.lot_id}`, voix: LIBELLE_VOIX[v.voix] ?? v.voix });
+  }
+  const lignes = [...parCle.values()];
+  for (const l of lignes) l.lots = ordonnerLots(l.lots, parLot);
+  const premier = (l: Ligne) => l.lots[0]?.numero ?? "\uffff";
+  lignes.sort((a, b) => numeroFr(premier(a), premier(b)) || a.nom.localeCompare(b.nom, "fr"));
   const exprimes = r.resultat ? r.resultat.pour + r.resultat.contre + r.resultat.abstention : 0;
   const nonExprimes = Math.max(0, base - exprimes);
   return (
     <div className="mt-3 rounded-lg bg-slate-50 p-2.5">
-      <p className="text-xs font-semibold text-slate-600">Détail des votes par lot (tantièmes en ‰)</p>
+      <p className="text-xs font-semibold text-slate-600">Détail des votes par copropriétaire (tantièmes en ‰)</p>
       {lignes.length === 0 ? (
         <p className="mt-1 text-xs text-slate-500">Aucun vote enregistré pour cette résolution.</p>
       ) : (
         <table className="mt-1.5 w-full table-fixed border-collapse text-xs">
           <thead>
             <tr className="text-left text-slate-500">
-              <th className="w-1/3 pb-1 font-medium">Lot</th>
-              <th className="w-1/3 pb-1 font-medium">Tantièmes</th>
-              <th className="w-1/3 pb-1 font-medium">Vote</th>
+              <th className="w-1/3 pb-1 font-medium">Copropriétaire</th>
+              <th className="w-1/4 pb-1 font-medium">Lots</th>
+              <th className="w-1/6 pb-1 font-medium">Tantièmes</th>
+              <th className="w-1/4 pb-1 font-medium">Vote</th>
             </tr>
           </thead>
           <tbody>
-            {lignes.map((v) => {
-              const lot = parLot.get(v.lot_id);
+            {lignes.map((l) => {
+              const mixte = l.voix.size > 1;
+              const voix = [...l.voix][0];
               return (
-                <tr key={v.id} className="border-t border-slate-200">
-                  <td className="py-1 font-medium text-slate-700">Lot {lot?.numero ?? v.lot_id}</td>
-                  <td className="py-1 tabular-nums text-slate-600">{lot ? `${lot.tantiemes} ‰` : "—"}</td>
-                  <td className={`py-1 font-medium ${
-                    v.voix === "pour" ? "text-emerald-700" : v.voix === "contre" ? "text-red-700" : "text-slate-600"
-                  }`}>
-                    {LIBELLE_VOIX[v.voix] ?? v.voix}
+                <tr key={l.cle} data-ligne={l.cle} className="border-t border-slate-200">
+                  <td className="py-1 pr-1 font-medium text-slate-700">{l.nom}</td>
+                  <td className="py-1 pr-1 text-slate-600">
+                    {l.lots.length > 0 ? libelleLots(l.lots) : l.detail.map((d) => d.lot).join(", ")}
+                  </td>
+                  <td className="py-1 tabular-nums text-slate-600">{l.lots.length > 0 ? `${l.tantiemes} ‰` : "—"}</td>
+                  <td className={`py-1 font-medium ${mixte ? "text-amber-700" : voix === "pour" ? "text-emerald-700" : voix === "contre" ? "text-red-700" : "text-slate-600"}`}>
+                    {mixte
+                      ? <span title={l.detail.map((d) => `${d.lot} : ${d.voix}`).join(" ; ")}>Mixte</span>
+                      : (LIBELLE_VOIX[voix] ?? voix)}
                   </td>
                 </tr>
               );
@@ -216,7 +319,7 @@ function DetailVotes({ r, lots, base }: { r: Resolution; lots: Lot[]; base: numb
         </table>
       )}
       <p className="mt-1.5 text-xs text-slate-500">
-        {lignes.length} lot(s) votant(s)
+        {lignes.length} copropriétaire(s) votant(s) · {r.votes.length} lot(s)
         {nonExprimes > 0 && <> · <span className="tabular-nums">{nonExprimes} ‰</span> non exprimés</>}
       </p>
     </div>
