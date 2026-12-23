@@ -36,8 +36,15 @@ jobs:
         run: pip install ruff pip-audit
       - name: "ruff (erreurs graves seulement : syntaxe, noms indéfinis)"
         run: ruff check --select E9,F63,F7,F82 backend deploy
+      # CVE-2026-137940 (pillow 13.0.0, gravité moyenne) ignorée ici : aucun correctif publié
+      # (13.0.0 est la dernière version sur PyPI et l'avis n'en annonce aucune), pillow est
+      # tiré par reportlab==4.2.5, et ImageMath n'est utilisé ni par l'application ni par
+      # reportlab (grep -rn ImageMath backend/app : 0 résultat).
+      # Avis : https://github.com/advisories/GHSA-rr9w-vmjp-9cg9
+      # À retirer dès qu'une version corrigée de pillow sort, puis mettre pillow à jour.
+      # Date de revue : 2027-01-31.
       - name: pip-audit (failles connues des dépendances Python)
-        run: pip-audit -r backend/requirements.txt --progress-spinner off
+        run: pip-audit -r backend/requirements.txt --progress-spinner off --ignore-vuln CVE-2026-137940
       - uses: actions/setup-node@v4
         with:
           node-version: 20
