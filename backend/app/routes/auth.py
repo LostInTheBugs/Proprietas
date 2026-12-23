@@ -18,6 +18,7 @@ from app.models.lot import Lot
 from app.models.recouvrement import ActeRecouvrement
 from app.models.relance import Relance
 from app.models.invitation import Invitation
+from app.services import dossiers as dossiers_service
 from app.services import invitations_acces
 from app.routes.copro import get_or_create_copro
 from app.core.scoping import get_owned
@@ -146,6 +147,7 @@ def creer_copropriete(data: CoproCreate, request: Request, response: Response, d
     db.add(copro)
     db.commit()
     db.refresh(copro)
+    dossiers_service.creer_dossiers_defaut(db, copro.id)
     db.add(UserCopro(user_id=user.id, copropriete_id=copro.id, principale=True))
     audit.enregistrer(db, "copro_created", user=user, copro_id=copro.id, detail=copro.nom)
     db.commit()

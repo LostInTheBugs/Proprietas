@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, envoyerFormulaire } from "../api";
-import { fmtDateTime } from "../types";
-import type { Document } from "../types";
+import { cheminDossier, fmtDateTime } from "../types";
+import type { Document, Dossier } from "../types";
 import { Badge, Button, Card, Empty, Input, Modal, Select } from "../components/ui";
 import { useCles } from "../components/Cles";
 
@@ -72,6 +72,8 @@ export default function Messages() {
   const [chargementDocs, setChargementDocs] = useState(false);
   const [rechercheDoc, setRechercheDoc] = useState("");
   const [catDoc, setCatDoc] = useState("");
+  const [dossierDoc, setDossierDoc] = useState("");
+  const [dossiers, setDossiers] = useState<Dossier[]>([]);
   const [choisis, setChoisis] = useState<number[]>([]);
   const fichierRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
@@ -122,8 +124,9 @@ export default function Messages() {
   }
 
   async function ouvrirDocuments() {
-    setModalDocs(true); setRechercheDoc(""); setCatDoc(""); setChoisis([]);
+    setModalDocs(true); setRechercheDoc(""); setCatDoc(""); setDossierDoc(""); setChoisis([]);
     setChargementDocs(true);
+    api.get<{ dossiers: Dossier[] }>("/dossiers").then((r) => setDossiers(r.dossiers)).catch(() => {});
     try { setDocs(await api.get<Document[]>("/documents")); }
     catch (e) { setError(e instanceof Error ? e.message : "Erreur"); }
     finally { setChargementDocs(false); }
@@ -131,6 +134,8 @@ export default function Messages() {
 
   const docsFiltres = docs.filter((d) =>
     (!catDoc || d.categorie === catDoc)
+    && (!dossierDoc || (dossierDoc === "__aucun__"
+      ? d.dossier_id == null : d.dossier_id === Number(dossierDoc)))
     && (!rechercheDoc.trim() || normaliser(d.libelle).includes(normaliser(rechercheDoc.trim()))));
 
   function ajouterDocuments() {
@@ -348,6 +353,12 @@ export default function Messages() {
             <Select label="Catégorie" value={catDoc} onChange={(e) => setCatDoc(e.target.value)} className="w-44">
               <option value="">Toutes</option>
               {Object.entries(CAT_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </Select>
+            <Select label="Dossier" value={dossierDoc} onChange={(e) => setDossierDoc(e.target.value)} className="w-56">
+              <option value="">Tous les dossiers</option>
+              <option value="__aucun__">Sans dossier</option>
+              {[...dossiers].sort((a, b) => cheminDossier(a, dossiers).localeCompare(cheminDossier(b, dossiers)))
+                .map((d) => <option key={d.id} value={String(d.id)}>{cheminDossier(d, dossiers)}</option>)}
             </Select>
           </div>
           {chargementDocs ? <p className="text-slate-500">Chargement…</p> : docsFiltres.length === 0 ? (

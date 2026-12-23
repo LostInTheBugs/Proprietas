@@ -1407,6 +1407,38 @@ class DocumentOut(BaseModel):
     emplacement: str = ""      # "" : sur le serveur ; "drive" : sur le drive ; "attente" : sur le serveur, en attente du drive
     taille: Optional[int] = None
     date_ajout: date
+    dossier_id: Optional[int] = None    # dossier de rangement (dossiers_documents) ; null : non classé
+
+
+class DossierOut(BaseModel):
+    id: int
+    nom: str
+    parent_id: Optional[int] = None
+    ordre: int = 0
+    nb_documents: int = 0              # documents rangés directement dans ce dossier
+
+
+class DossiersOut(BaseModel):
+    dossiers: List[DossierOut] = []
+    sans_dossier: int = 0              # documents sans dossier (racine)
+    total: int = 0                     # tous les documents de la copropriété
+
+
+class DossierIn(BaseModel):
+    nom: str
+    parent_id: Optional[int] = None
+    ordre: Optional[int] = None
+
+
+class DossierPatch(BaseModel):
+    nom: Optional[str] = None
+    parent_id: Optional[int] = None
+    ordre: Optional[int] = None
+
+
+class DeplacerDocumentsIn(BaseModel):
+    document_ids: List[int]
+    dossier_id: Optional[int] = None   # null : enlève les documents de leur dossier (non classés)
 
 
 # ---------- Carnet d'entretien ----------
