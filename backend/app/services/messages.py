@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -89,12 +90,15 @@ def apercu(db: Session, copro, data) -> dict:
                         if exemple else None)}
 
 
-def envoyer(db: Session, copro, data, user, request) -> SimpleNamespace:
+def envoyer(db: Session, copro, data, user, request, pieces=()) -> SimpleNamespace:
     """Envoie le message à chaque destinataire, hors session pendant le SMTP (issue #125).
 
-    Retour : identifiant et compteurs de l'envoi enregistré (données simples, pas l'objet ORM).
+    `pieces` : pièces jointes déjà contrôlées et lues (services/pieces_jointes.py) ; le même
+    contenu est joint à CHAQUE e-mail envoyé. Retour : identifiant et compteurs de l'envoi
+    enregistré (données simples, pas l'objet ORM).
     """
     from app.services.emailer import config_smtp, envoyer_email
+    pieces = tuple(pieces or ())
     sujet, corps = _controler(data.sujet, data.corps)
     if config_smtp(copro) is None:
         raise HTTPException(422, "Aucun serveur d'envoi : renseignez-le dans Réglages → Envoi des e-mails.")
@@ -113,12 +117,15 @@ def envoyer(db: Session, copro, data, user, request) -> SimpleNamespace:
             courriels.append(envoi_serie.Courriel(
                 destinataire=envoi_serie.Destinataire(u.id, presences.nom(u), u.email.strip()),
                 sujet=personnaliser(sujet, u, lots), corps=personnaliser(corps, u, lots) + pied(copro),
+                # emailer.envoyer_email attend des triplets (nom, contenu, type MIME)
+                pieces_jointes=tuple((p.nom, p.contenu, p.mime) for p in pieces),
             ))
         return envoi_serie.Preparation(
             expedition=envoi_serie.expedition_de(copro), courriels=courriels,
             contexte={"copro_id": copro.id, "auteur_id": user.id, "sujet": sujet, "corps": corps,
                       "cible": data.cible, "cle_nom": cle_nom,
-                      "destinataires": "; ".join(presences.nom(u) for u in avec)},
+                      "destinataires": "; ".join(presences.nom(u) for u in avec),
+                      "pieces_jointes": [p.resume() for p in pieces]},
         )
 
     def enregistrer(session, preparation, envois):
@@ -127,18 +134,31 @@ def envoyer(db: Session, copro, data, user, request) -> SimpleNamespace:
         c = preparation.contexte
         m = Message(copropriete_id=c["copro_id"], auteur_id=c["auteur_id"], envoye_le=datetime.now(),
                     sujet=c["sujet"], corps=c["corps"], cible=c["cible"], cle_nom=c["cle_nom"],
-                    destinataires=c["destinataires"], nb_envoyes=envoyes, erreurs="\n".join(erreurs))
+                    destinataires=c["destinataires"], nb_envoyes=envoyes, erreurs="\n".join(erreurs),
+                    pieces_jointes=json.dumps(c["pieces_jointes"], ensure_ascii=False))
         session.add(m)
         session.flush()
         audit.enregistrer(session, "message_groupe", user=acteur, copro_id=c["copro_id"], request=request,
-                          detail=f"« {c['sujet']} » : {envoyes} envoyé(s)" + (f", {len(erreurs)} échec(s)" if erreurs else ""))
+                          detail=f"« {c['sujet']} » : {envoyes} envoyé(s)"
+                                 + (f", {len(erreurs)} échec(s)" if erreurs else "")
+                                 + (f", {len(c['pieces_jointes'])} pièce(s) jointe(s)" if c["pieces_jointes"] else ""))
         return SimpleNamespace(id=m.id, nb_envoyes=envoyes, erreurs=erreurs)
 
     return envoi_serie.envoyer_en_serie(db, charger, enregistrer, envoyer_email)
 
 
+def _pieces(m: Message) -> list[dict]:
+    """Pièces jointes enregistrées avec le message (liste JSON nom/taille/document_id)."""
+    try:
+        valeur = json.loads(m.pieces_jointes or "[]")
+    except (TypeError, ValueError):
+        return []
+    return valeur if isinstance(valeur, list) else []
+
+
 def historique(db: Session, copro) -> list[dict]:
     return [{"id": m.id, "envoye_le": m.envoye_le, "sujet": m.sujet, "corps": m.corps, "cible": m.cible,
              "cle_nom": m.cle_nom, "destinataires": [x for x in m.destinataires.split("; ") if x],
-             "nb_envoyes": m.nb_envoyes, "erreurs": [x for x in m.erreurs.split("\n") if x]}
+             "nb_envoyes": m.nb_envoyes, "erreurs": [x for x in m.erreurs.split("\n") if x],
+             "pieces_jointes": _pieces(m)}
             for m in db.query(Message).filter(Message.copropriete_id == copro.id).order_by(Message.envoye_le.desc()).limit(100)]

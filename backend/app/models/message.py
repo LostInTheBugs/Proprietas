@@ -17,3 +17,6 @@ class Message(Base):
     destinataires = Column(Text, nullable=False, default="")  # noms des destinataires, séparés par « ; »
     nb_envoyes = Column(Integer, nullable=False, default=0)
     erreurs = Column(Text, nullable=False, default="")         # « Nom : motif », une par ligne
+    # Pièces jointes du message (demande de Fred, 23/12/2026) : liste JSON d'objets
+    # {"nom", "taille", "document_id"} ; le fichier lui-même n'est pas recopié ici (pas de renvoi).
+    pieces_jointes = Column(Text, nullable=False, default="[]", server_default="[]")

@@ -105,6 +105,95 @@ def list_documents(db: Session = Depends(get_db), user: User = Depends(get_curre
 BLOC_UPLOAD = 1024 * 1024       # 1 Mo
 
 
+def _deposer_fichier(db: Session, copro, categorie: str, libelle: str, ext: str, tmp,
+                     taille: int, empreinte: str) -> Document:
+    """Range un fichier déjà reçu dans le stockage de la copropriété et enregistre sa fiche.
+
+    `tmp` : fichier temporaire ouvert, positionné au début. Le contenu doit correspondre à
+    l'extension (signature des premiers octets). Drive branché → dépôt sur le drive (ou mis en
+    attente s'il est injoignable) ; sinon stockage de l'instance. Mécanisme commun au dépôt
+    depuis l'écran Documents et à la pièce jointe enregistrée depuis un message.
+    """
+    tmp.seek(0)
+    if not contenu_conforme(ext, tmp.read(16)):
+        raise HTTPException(400, f"Le contenu du fichier ne correspond pas à son extension {ext} : "
+                                 "enregistrez-le de nouveau au bon format.")
+    tmp.seek(0)
+    sur_le_drive = False
+    try:
+        st = _drive(copro)
+        sur_le_drive = st is not None
+        if sur_le_drive:
+            # Drive branché : c'est là que va le fichier, sous un nom lisible, dans le dossier
+            # de sa catégorie (« Factures/2026-11-16 Facture d'électricité.pdf »).
+            nom_stocke = st.nom_libre(drive.DOSSIERS[categorie], drive.nom_lisible(date.today(), libelle, ext))
+        else:
+            st, nom_stocke = _stockage(), f"{uuid.uuid4().hex}{ext}"
+        st.enregistrer(nom_stocke, tmp)
+        emplacement = "drive" if sur_le_drive else ""
+    except StockageIndisponible as e:
+        if not (sur_le_drive and _peut_attendre(db, taille)):
+            raise _indisponible(e, sur_le_drive, attente=sur_le_drive) from e
+        # Drive injoignable : le fichier est gardé sur le serveur et rangé sur le drive dès son retour.
+        logging.getLogger("uvicorn.error").warning("Dépôt mis en attente du drive : %s", e)
+        tmp.seek(0)
+        nom_stocke, emplacement = f"{uuid.uuid4().hex}{ext}", drive_fichiers.ATTENTE
+        try:
+            _stockage().enregistrer(nom_stocke, tmp)
+        except StockageIndisponible as e2:
+            raise _indisponible(e2) from e2
+    doc = Document(
+        copropriete_id=copro.id,
+        categorie=categorie,
+        libelle=libelle,
+        fichier=nom_stocke,
+        emplacement=emplacement,
+        taille=taille,
+        empreinte=empreinte,
+        date_ajout=date.today(),
+    )
+    db.add(doc)
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+def ajouter_document_depuis_contenu(db: Session, copro, nom_fichier: str, contenu: bytes,
+                                    categorie: str = "autre") -> Document:
+    """Ajoute à Documents un fichier reçu ailleurs (pièce jointe d'un message), mêmes contrôles
+    que le dépôt depuis l'écran Documents : extension autorisée, contenu conforme à l'extension,
+    stockage de la copropriété (drive s'il est branché, sinon instance). Le libellé est le nom
+    du fichier sans son extension.
+    """
+    ext = os.path.splitext(nom_fichier or "")[1].lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(400, f"Type de fichier refusé (autorisé : {', '.join(sorted(ALLOWED_EXTENSIONS))})")
+    libelle = os.path.splitext(os.path.basename(nom_fichier or ""))[0].strip() or "Document"
+    with tempfile.SpooledTemporaryFile(max_size=BLOC_UPLOAD) as tmp:
+        tmp.write(contenu)
+        return _deposer_fichier(db, copro, categorie, libelle, ext, tmp, len(contenu),
+                                hashlib.sha256(contenu).hexdigest())
+
+
+def contenu_du_document(copro, doc) -> bytes:
+    """Contenu binaire d'un document (stockage de l'instance ou drive), pour le joindre à un e-mail."""
+    sur_le_drive = doc.emplacement == "drive"
+    try:
+        stockage = stockage_du_document(copro, doc)
+        if isinstance(stockage, StockageLocal):
+            path = stockage.chemin(doc.fichier)
+            if not os.path.isfile(path):
+                raise HTTPException(404, "Fichier manquant sur le serveur")
+            with open(path, "rb") as f:
+                return f.read()
+        if stockage.taille(doc.fichier) is None:
+            raise HTTPException(404, "Fichier introuvable sur le drive : il a été renommé, déplacé ou supprimé."
+                                if sur_le_drive else "Fichier manquant sur le serveur")
+        return b"".join(stockage.lire_par_blocs(doc.fichier))
+    except NomInvalide:
+        raise HTTPException(404, "Fichier manquant sur le serveur")
+
+
 @router.post("", response_model=DocumentOut)
 async def upload_document(
     categorie: str = Form("autre"),
@@ -132,48 +221,7 @@ async def upload_document(
                 raise HTTPException(413, f"Fichier trop volumineux (maximum {settings.upload_max_mb:g} Mo)")
             empreinte.update(bloc)
             tmp.write(bloc)
-        tmp.seek(0)
-        if not contenu_conforme(ext, tmp.read(16)):
-            raise HTTPException(400, f"Le contenu du fichier ne correspond pas à son extension {ext} : "
-                                     "enregistrez-le de nouveau au bon format.")
-        tmp.seek(0)
-        sur_le_drive = False
-        try:
-            st = _drive(copro)
-            sur_le_drive = st is not None
-            if sur_le_drive:
-                # Drive branché : c'est là que va le fichier, sous un nom lisible, dans le dossier
-                # de sa catégorie (« Factures/2026-11-16 Facture d'électricité.pdf »).
-                nom_stocke = st.nom_libre(drive.DOSSIERS[categorie], drive.nom_lisible(date.today(), libelle, ext))
-            else:
-                st, nom_stocke = _stockage(), f"{uuid.uuid4().hex}{ext}"
-            st.enregistrer(nom_stocke, tmp)
-            emplacement = "drive" if sur_le_drive else ""
-        except StockageIndisponible as e:
-            if not (sur_le_drive and _peut_attendre(db, taille)):
-                raise _indisponible(e, sur_le_drive, attente=sur_le_drive) from e
-            # Drive injoignable : le fichier est gardé sur le serveur et rangé sur le drive dès son retour.
-            logging.getLogger("uvicorn.error").warning("Dépôt mis en attente du drive : %s", e)
-            tmp.seek(0)
-            nom_stocke, emplacement = f"{uuid.uuid4().hex}{ext}", drive_fichiers.ATTENTE
-            try:
-                _stockage().enregistrer(nom_stocke, tmp)
-            except StockageIndisponible as e2:
-                raise _indisponible(e2) from e2
-    doc = Document(
-        copropriete_id=copro.id,
-        categorie=categorie,
-        libelle=libelle,
-        fichier=nom_stocke,
-        emplacement=emplacement,
-        taille=taille,
-        empreinte=empreinte.hexdigest(),
-        date_ajout=date.today(),
-    )
-    db.add(doc)
-    db.commit()
-    db.refresh(doc)
-    return doc
+        return _deposer_fichier(db, copro, categorie, libelle, ext, tmp, taille, empreinte.hexdigest())
 
 
 @router.get("/{doc_id}/download")

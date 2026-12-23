@@ -1405,6 +1405,7 @@ class DocumentOut(BaseModel):
     libelle: str
     fichier: str = ""
     emplacement: str = ""      # "" : sur le serveur ; "drive" : sur le drive ; "attente" : sur le serveur, en attente du drive
+    taille: Optional[int] = None
     date_ajout: date
 
 

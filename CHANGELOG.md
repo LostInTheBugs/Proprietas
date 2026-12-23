@@ -1,3 +1,9 @@
+## 2026.12.024 — 2026-12-23
+
+- Messages aux copropriétaires : pièces jointes dans le formulaire d'envoi (section « Pièces jointes » avec « Joindre un fichier », plusieurs fichiers depuis l'ordinateur, et « Choisir dans Documents », modale listant les documents de la copropriété avec recherche par nom et filtre de catégorie, sélection multiple). Chaque pièce s'affiche avec son nom, sa taille et une croix pour la retirer. Les pièces sont jointes à chaque e-mail envoyé (multipart, type MIME deviné, nom accentué encodé correctement).
+- Un fichier téléversé n'est pas ajouté à Documents par défaut ; la case « Enregistrer aussi dans Documents » l'y ajoute par le mécanisme de dépôt existant (mêmes types autorisés, même contrôle du contenu, même stockage drive/instance). Le libellé du document créé est le nom du fichier sans son extension.
+- Limites contrôlées par le serveur et affichées à l'écran, refus 422 en français : 10 Mo au total par message, 10 pièces au plus, extensions d'exécutables et de scripts refusées (exe, bat, cmd, js, vbs, msi, scr, ps1, sh, jar…). Un document pris dans Documents doit appartenir à la copropriété (404 « Document introuvable » sinon). L'historique des messages enregistre les pièces (nom, taille, document_id) ; le fichier téléversé n'est pas recopié hors de Documents.
+
 ## 2026.12.023 — 2026-12-23
 
 - Texte détaillé d'une résolution : éditeur visuel simple (gras, italique, souligné, listes à puces et numérotées, titre de niveau 3, paragraphe, retour à la ligne) à la place du champ texte. Stocké en HTML limité (p, br, strong, em, u, ul, ol, li, h3) que le serveur nettoie à l'écriture par liste blanche stricte (balises inconnues, attributs, scripts et styles retirés) ; un texte existant en clair est relu converti en paragraphes et retours à la ligne, sans perte. La mise en forme est rendue à l'écran (ordre du jour, vote en ligne, historique) et dans le PV (paragraphes reportlab, puces et numéros pour les listes).

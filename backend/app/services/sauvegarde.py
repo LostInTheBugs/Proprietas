@@ -131,7 +131,7 @@ VIDES_SANS_DONNEES_PERSONNELLES = {
     "notifications_pv": ("reference",),
     "releve_lignes": ("libelle",),       # libellés de la banque : noms des personnes des virements
     "mutations": ("vendeur_nom", "acquereur_nom", "notaire", "notes"),
-    "messages": ("corps", "destinataires", "erreurs"),
+    "messages": ("corps", "destinataires", "erreurs", "pieces_jointes"),
 }
 
 
