@@ -32,6 +32,7 @@ from app.models.mouvement import Mouvement
 from app.models.ag import AG, Resolution, Vote
 from app.models.invitation import Invitation
 from app.models.document import Document
+from app.services import dossiers as dossiers_service
 from app.models.carnet import Entretien
 from app.models.travaux import Travaux
 from app.models.relance import Relance
@@ -143,6 +144,7 @@ def main():
         db.add(c)
         db.flush()
         db.add(UserCopro(user_id=user.id, copropriete_id=c.id, principale=principale))
+        dossiers_service.creer_dossiers_defaut(db, c.id)
         return c
 
     def compte_coproprietaire(copro, prenom, nom, email, telephone="", adresse=""):
@@ -369,6 +371,7 @@ def main():
         stockage.enregistrer(nom_stocke, BytesIO(petit_pdf(titre, corps)))
         db.add(Document(copropriete_id=t.id, categorie=categorie, libelle=libelle,
                         fichier=nom_stocke, date_ajout=date(2026, 6, 1)))
+    dossiers_service.ranger_documents_sans_dossier(db, t.id)
 
     # --- Carnet d'entretien
     for jour, typ, presta, cout, desc in [

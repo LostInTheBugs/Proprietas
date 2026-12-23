@@ -78,4 +78,5 @@ class Copropriete(Base):
     exercices = relationship("Exercice", back_populates="copropriete", cascade="all, delete-orphan")
     ags = relationship("AG", back_populates="copropriete", cascade="all, delete-orphan")
     documents = relationship("Document", back_populates="copropriete", cascade="all, delete-orphan")
+    dossiers_documents = relationship("DossierDocument", back_populates="copropriete", cascade="all, delete-orphan")
     entreteins = relationship("Entretien", back_populates="copropriete", cascade="all, delete-orphan")

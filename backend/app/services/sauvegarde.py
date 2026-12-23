@@ -54,6 +54,7 @@ from app.core.crypto import TexteChiffre, dechiffrer_secret
 from app.core.database import Base
 from app.core.stockage import NomInvalide, StockageIndisponible
 from app.core.version import VERSION
+from app.services import dossiers as dossiers_service
 
 FORMAT = "proprietas-copropriete"
 VERSION_FORMAT = 1
@@ -62,7 +63,7 @@ VERSION_FORMAT = 1
 TABLES = [
     "coproprietes", "users", "user_coproprietes", "contacts", "contrats", "lots", "cles_repartition", "cles_lots",
     "exercices",
-    "budget_lines", "etats_reprise", "etats_reprise_lignes", "soldes_bancaires", "appels_fonds", "appels_lots", "documents",
+    "budget_lines", "etats_reprise", "etats_reprise_lignes", "soldes_bancaires", "appels_fonds", "appels_lots", "dossiers_documents", "documents",
     "releve_lignes", "mutations", "mouvements", "ags", "ag_sondages", "ag_sondage_propositions",
     "ag_sondage_disponibilites", "resolutions", "votes", "invitations",
     "ag_reponses", "votes_correspondance", "notifications_pv", "carnet_entretien", "travaux", "relances", "actes_recouvrement", "messages",
@@ -441,6 +442,9 @@ def importer(db: Session, contenu: io.BufferedIOBase, importeur, stockage, mot_d
                 t = _table(nom)
                 db.execute(t.update().where(t.c.id == nid).values(**{k: cible}))
         nouvelle_copro = next(iter(remap["coproprietes"].values()))
+        # Ancienne sauvegarde (sans table des dossiers) : dossiers par défaut et rangement par catégorie.
+        if not (donnees.get("dossiers_documents") or []):
+            dossiers_service.ranger_documents_sans_dossier(db, nouvelle_copro)
         # Nom déjà pris sur l'instance (restauration à côté de l'original) : on le distingue.
         tc = _table("coproprietes")
         nom = donnees["coproprietes"][0].get("nom", "")

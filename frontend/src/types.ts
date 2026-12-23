@@ -490,6 +490,35 @@ export interface Document {
   emplacement?: "" | "drive" | "attente";   // "drive" : rangé sur le drive ; "attente" : sur le serveur, en attente du drive
   taille?: number | null;
   date_ajout: string;
+  dossier_id?: number | null;   // dossier de rangement (dossiers_documents) ; null : non classé
+}
+
+export interface Dossier {
+  id: number;
+  nom: string;
+  parent_id: number | null;
+  ordre: number;
+  nb_documents: number;
+}
+
+export interface DossiersArbre {
+  dossiers: Dossier[];
+  sans_dossier: number;
+  total: number;
+}
+
+/** Chemin lisible d'un dossier dans l'arbre (« Contrats / Assurances »). */
+export function cheminDossier(d: Dossier, tous: Dossier[]): string {
+  const parId = new Map(tous.map((x) => [x.id, x]));
+  const morceaux: string[] = [d.nom];
+  let parent = d.parent_id;
+  while (parent != null) {
+    const p = parId.get(parent);
+    if (!p) break;
+    morceaux.unshift(p.nom);
+    parent = p.parent_id;
+  }
+  return morceaux.join(" / ");
 }
 
 export interface Entretien {

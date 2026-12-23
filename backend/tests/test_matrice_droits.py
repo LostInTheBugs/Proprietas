@@ -102,6 +102,7 @@ def objets(db, copro_a, syndic_a):
     from app.models.contact import Contact
     from app.models.contrat import Contrat
     from app.models.document import Document
+    from app.models.dossier import DossierDocument
     from app.models.exercice import BudgetLine, Exercice
     from app.models.lot import Lot
     from app.models.mandat import Mandat
@@ -145,6 +146,7 @@ def objets(db, copro_a, syndic_a):
         "mouvement_id": Mouvement(copropriete_id=c, exercice_id=ex.id, date=date.today(), libelle="Virement",
                                   type="encaissement", categorie="charges", montant=50, lot_id=lot.id),
         "doc_id": Document(copropriete_id=c, categorie="facture", libelle="Facture", fichier="inexistant.pdf", date_ajout=date.today()),
+        "dossier_id": DossierDocument(copropriete_id=c, nom="Travaux", ordre=1),
         "sondage_id": sondage, "proposition_id": proposition,
         "notif_id": NotificationPV(ag_id=ag.id, user_id=m.id, nom="Membre"),
         "mandat_id": Mandat(copropriete_id=c, role="conseil", debut=date.today(), fin=date.today(), membres=[]),

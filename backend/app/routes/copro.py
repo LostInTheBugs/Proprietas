@@ -7,6 +7,7 @@ from app.models.copropriete import Copropriete
 from app.models.mouvement import Mouvement
 from app.schemas import CoproOut, CoproUpdate, TresorerieOut
 from app.services.two_factor import politique_defaut
+from app.services import dossiers as dossiers_service
 from app.services import reprise
 from app.core.money import D, arrondi, somme
 
@@ -51,6 +52,8 @@ def get_or_create_copro(db: Session, user: User) -> Copropriete:
     db.add(copro)
     db.commit()
     db.refresh(copro)
+    dossiers_service.creer_dossiers_defaut(db, copro.id)
+    db.commit()
     if not user.copropriete_id:
         user.copropriete_id = copro.id
         db.add(UserCopro(user_id=user.id, copropriete_id=copro.id, principale=True))

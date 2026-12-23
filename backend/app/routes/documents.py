@@ -14,12 +14,14 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, require_syndic
 from app.models.user import User
 from app.models.document import Document
+from app.models.dossier import DossierDocument
 from app.models.mouvement import Mouvement
 from app.core import drive
 from app.core.scoping import get_owned
 from app.core.stockage import NomInvalide, StockageIndisponible, StockageLocal, stockage_depuis
 from app.routes.copro import get_or_create_copro
-from app.schemas import DocumentOut
+from app.schemas import DeplacerDocumentsIn, DocumentOut
+from app.services import dossiers as dossiers_service
 from app.services import drive_fichiers
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
@@ -97,16 +99,24 @@ def _content_disposition(nom: str) -> str:
 
 
 @router.get("", response_model=list[DocumentOut])
-def list_documents(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def list_documents(dossier_id: int | None = None, sans_dossier: bool = False,
+                   db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Documents de la copropriété ; `dossier_id` filtre sur un dossier, `sans_dossier` sur les non classés."""
     copro = get_or_create_copro(db, user)
-    return db.query(Document).filter(Document.copropriete_id == copro.id).order_by(Document.date_ajout.desc()).all()
+    requete = db.query(Document).filter(Document.copropriete_id == copro.id)
+    if dossier_id is not None:
+        get_owned(db, DossierDocument, dossier_id, copro, label="Dossier")
+        requete = requete.filter(Document.dossier_id == dossier_id)
+    elif sans_dossier:
+        requete = requete.filter(Document.dossier_id.is_(None))
+    return requete.order_by(Document.date_ajout.desc()).all()
 
 
 BLOC_UPLOAD = 1024 * 1024       # 1 Mo
 
 
 def _deposer_fichier(db: Session, copro, categorie: str, libelle: str, ext: str, tmp,
-                     taille: int, empreinte: str) -> Document:
+                     taille: int, empreinte: str, dossier_id: int | None = None) -> Document:
     """Range un fichier déjà reçu dans le stockage de la copropriété et enregistre sa fiche.
 
     `tmp` : fichier temporaire ouvert, positionné au début. Le contenu doit correspondre à
@@ -142,6 +152,11 @@ def _deposer_fichier(db: Session, copro, categorie: str, libelle: str, ext: str,
             _stockage().enregistrer(nom_stocke, tmp)
         except StockageIndisponible as e2:
             raise _indisponible(e2) from e2
+    if dossier_id is None:
+        # Dossier par défaut de la catégorie (même correspondance que la migration) : PV → Assemblées,
+        # facture/devis → Devis et factures, etc. ; catégorie inconnue → Divers.
+        dossier = dossiers_service.dossier_par_categorie(db, copro.id, categorie)
+        dossier_id = dossier.id if dossier is not None else None
     doc = Document(
         copropriete_id=copro.id,
         categorie=categorie,
@@ -151,6 +166,7 @@ def _deposer_fichier(db: Session, copro, categorie: str, libelle: str, ext: str,
         taille=taille,
         empreinte=empreinte,
         date_ajout=date.today(),
+        dossier_id=dossier_id,
     )
     db.add(doc)
     db.commit()
@@ -194,11 +210,28 @@ def contenu_du_document(copro, doc) -> bytes:
         raise HTTPException(404, "Fichier manquant sur le serveur")
 
 
+@router.post("/deplacer")
+def deplacer_documents(data: DeplacerDocumentsIn, db: Session = Depends(get_db),
+                       user: User = Depends(require_syndic)):
+    """Déplace un ou plusieurs documents vers un dossier (`dossier_id` null : les rend non classés)."""
+    copro = get_or_create_copro(db, user)
+    if not data.document_ids:
+        raise HTTPException(422, "Aucun document à déplacer.")
+    if data.dossier_id is not None:
+        get_owned(db, DossierDocument, data.dossier_id, copro, label="Dossier")
+    docs = [get_owned(db, Document, identifiant, copro, label="Document") for identifiant in data.document_ids]
+    for doc in docs:
+        doc.dossier_id = data.dossier_id
+    db.commit()
+    return {"ok": True, "deplaces": len(docs), "dossier_id": data.dossier_id}
+
+
 @router.post("", response_model=DocumentOut)
 async def upload_document(
     categorie: str = Form("autre"),
     libelle: str = Form(...),
     fichier: UploadFile = File(...),
+    dossier_id: int | None = Form(None),
     db: Session = Depends(get_db),
     user: User = Depends(require_syndic),
 ):
@@ -208,6 +241,8 @@ async def upload_document(
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(400, f"Type de fichier refusé (autorisé : {', '.join(sorted(ALLOWED_EXTENSIONS))})")
     copro = get_or_create_copro(db, user)
+    if dossier_id is not None:
+        get_owned(db, DossierDocument, dossier_id, copro, label="Dossier")
     # Réception PAR BLOCS dans un fichier temporaire, avec arrêt dès que la limite est
     # franchie : jamais le fichier entier en mémoire (un gros envoi saturait la RAM d'un
     # petit serveur avant d'être refusé), et rien n'atteint le stockage avant d'être accepté.
@@ -221,7 +256,8 @@ async def upload_document(
                 raise HTTPException(413, f"Fichier trop volumineux (maximum {settings.upload_max_mb:g} Mo)")
             empreinte.update(bloc)
             tmp.write(bloc)
-        return _deposer_fichier(db, copro, categorie, libelle, ext, tmp, taille, empreinte.hexdigest())
+        return _deposer_fichier(db, copro, categorie, libelle, ext, tmp, taille, empreinte.hexdigest(),
+                                dossier_id=dossier_id)
 
 
 @router.get("/{doc_id}/download")

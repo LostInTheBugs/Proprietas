@@ -19,5 +19,7 @@ class Document(Base):
     taille = Column(Integer, nullable=True)
     empreinte = Column(String, nullable=True)
     date_ajout = Column(Date, nullable=False)
+    # Dossier de rangement (table dossiers_documents) ; NULL : document non classé.
+    dossier_id = Column(Integer, ForeignKey("dossiers_documents.id"), nullable=True)
 
     copropriete = relationship("Copropriete", back_populates="documents")

@@ -79,6 +79,7 @@ export const api = {
   get: <T>(path: string) => request<T>("GET", path),
   post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
   put: <T>(path: string, body?: unknown) => request<T>("PUT", path, body),
+  patch: <T>(path: string, body?: unknown) => request<T>("PATCH", path, body),
   del: <T>(path: string) => request<T>("DELETE", path),
 };
 
@@ -107,11 +108,12 @@ export async function postAuthStep<T>(path: string, body: unknown, token?: strin
   return res.json() as Promise<T>;
 }
 
-export async function uploadDocument(categorie: string, libelle: string, file: File) {
+export async function uploadDocument(categorie: string, libelle: string, file: File, dossierId?: number | null) {
   const form = new FormData();
   form.append("categorie", categorie);
   form.append("libelle", libelle);
   form.append("fichier", file);
+  if (dossierId != null) form.append("dossier_id", String(dossierId));
   const headers: Record<string, string> = {};
   const legacy = localStorage.getItem(TOKEN_KEY);
   if (legacy) headers["Authorization"] = `Bearer ${legacy}`;
