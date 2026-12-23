@@ -1,3 +1,7 @@
+## À venir
+
+- Texte détaillé d'une résolution : tableaux simples pris en charge — bouton « Tableau » (3×3 avec ligne d'en-tête), collage depuis Excel, Word, LibreOffice ou une page web conservé, ajout/suppression de ligne ou de colonne, bascule de la ligne d'en-tête et suppression du tableau quand le curseur est dans un tableau. Aucune couleur, aucune fusion de cellules, aucun redimensionnement de colonnes. Le serveur conserve les balises table, thead, tbody, tr, th, td sans aucun attribut (colspan, rowspan, style, class, colwidth retirés), aplatit en texte un tableau imbriqué, une liste ou un titre dans une cellule, retire les balises de tableau orphelines et refuse en 422 un tableau de plus de 50 lignes × 12 colonnes. Le PV rend les tableaux en tableau reportlab (bordures fines, en-tête gras sur fond gris clair, retour à la ligne, en-tête répété sur plusieurs pages) ; l'écran les style dans la carte de la résolution, le vote en ligne et l'historique, avec défilement horizontal sur mobile.
+
 ## 2026.12.024 — 2026-12-23
 
 - Messages aux copropriétaires : pièces jointes dans le formulaire d'envoi (section « Pièces jointes » avec « Joindre un fichier », plusieurs fichiers depuis l'ordinateur, et « Choisir dans Documents », modale listant les documents de la copropriété avec recherche par nom et filtre de catégorie, sélection multiple). Chaque pièce s'affiche avec son nom, sa taille et une croix pour la retirer. Les pièces sont jointes à chaque e-mail envoyé (multipart, type MIME deviné, nom accentué encodé correctement).
