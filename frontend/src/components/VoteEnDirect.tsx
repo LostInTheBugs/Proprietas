@@ -1,3 +1,4 @@
+import { TexteRiche } from "./TexteRiche";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { Badge, Button } from "./ui";
@@ -53,7 +54,7 @@ export function VoteEnDirect({ agId, seance, onError }: { agId: number; seance: 
         <Badge color="indigo">Vote en cours</Badge>
         <span className="font-semibold text-slate-800">Résolution {r.numero} — {r.libelle}</span>
       </div>
-      {r.texte && <p className="text-xs text-slate-600">{r.texte}</p>}
+      <TexteRiche html={r.texte} className="text-xs text-slate-600" />
 
       {etat.peut_voter && etat.mes_lots.length > 0 ? (
         <div className="space-y-2">

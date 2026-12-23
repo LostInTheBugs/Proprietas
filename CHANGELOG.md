@@ -1,3 +1,8 @@
+## 2026.12.023 — 2026-12-23
+
+- Texte détaillé d'une résolution : éditeur visuel simple (gras, italique, souligné, listes à puces et numérotées, titre de niveau 3, paragraphe, retour à la ligne) à la place du champ texte. Stocké en HTML limité (p, br, strong, em, u, ul, ol, li, h3) que le serveur nettoie à l'écriture par liste blanche stricte (balises inconnues, attributs, scripts et styles retirés) ; un texte existant en clair est relu converti en paragraphes et retours à la ligne, sans perte. La mise en forme est rendue à l'écran (ordre du jour, vote en ligne, historique) et dans le PV (paragraphes reportlab, puces et numéros pour les listes).
+- Ordre du jour : résolutions repliées par défaut (n°, titre, majorité, badge de statut, résultat Pour / Contre / Abst. en ‰, boutons Modifier et Supprimer), un clic sur la ligne la déplie ; bouton « Tout déplier / Tout replier » en haut de la liste, détail des votes par copropriétaire repliable dans une résolution dépliée, et second bouton « + Résolution » en bas de la liste.
+
 ## 2026.12.022 — 2026-12-23
 
 - Votes en AG : la saisie se fait par copropriétaire et non plus lot par lot. Une tuile par propriétaire porte son nom, la liste de ses lots (lot principal puis annexes, « Lots 10, 3, 5 ») et le total de ses tantièmes pour la clé de la résolution ; un clic Pour / Contre / Abst. enregistre la même voix sur tous ses lots votants (art. 22 de la loi 65-557, une voix par quote-part). Les lots sans propriétaire gardent leur propre tuile. Quand les lots d'un copropriétaire portent des voix différentes (anciennes données), la tuile l'indique (« mixte ») et le clic les remet toutes d'accord.

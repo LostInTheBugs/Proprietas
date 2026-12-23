@@ -20,6 +20,7 @@ from reportlab.platypus import (
 from app.services.country_rules import calculer_statut_resolution, MAJORITES, poids_de_vote, _num
 from app.services.emailer import _date_fr
 from app.services.pdf_base import register_fonts, style, table_style, page_margins
+from app.services import texte_riche
 
 _TYPE_LABEL = {
     "annuelle": "Assemblée Générale annuelle",
@@ -197,7 +198,8 @@ def generer_pv_pdf(copro, ag, db) -> BytesIO:
                 style("small", textColor=colors.HexColor("#444444"), spaceAfter=2),
             ))
         if r.texte:
-            el.append(Paragraph(r.texte, style("small", textColor=colors.HexColor("#444444"), spaceAfter=2)))
+            # Texte détaillé : HTML limité (p, br, strong, em, u, ul, ol, li, h3) -> Paragraph reportlab.
+            el.extend(texte_riche.vers_flowables(r.texte, "small", textColor=colors.HexColor("#444444"), spaceAfter=2))
         from app.services import cles
         lots_r, votes_r = cles.votants(db, copro.id, r)
         resultat = calculer_statut_resolution(r, lots_r, votes_r)

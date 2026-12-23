@@ -110,3 +110,17 @@ html.dark {
 .dark .chart-grid { stroke: #243044; }
 .chart-axis { stroke: #cbd5e1; }
 .dark .chart-axis { stroke: #334155; }
+
+/* Texte détaillé des résolutions : sous-ensemble HTML limité (p, br, strong, em, u, ul, ol, li, h3),
+   affiché tel quel (cards, vote en ligne) et dans l'éditeur visuel. */
+.texte-riche p { margin: 0.25rem 0; }
+.texte-riche > :first-child { margin-top: 0; }
+.texte-riche > :last-child { margin-bottom: 0; }
+.texte-riche h3 { margin: 0.4rem 0 0.2rem; font-size: 0.95em; font-weight: 600; }
+.texte-riche ul { margin: 0.25rem 0; padding-left: 1.25rem; list-style: disc; }
+.texte-riche ol { margin: 0.25rem 0; padding-left: 1.25rem; list-style: decimal; }
+.texte-riche li { margin: 0.1rem 0; }
+.texte-riche li p { margin: 0; }
+.texte-riche strong { font-weight: 700; }
+.texte-riche em { font-style: italic; }
+.texte-riche u { text-decoration: underline; }

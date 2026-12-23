@@ -23,6 +23,7 @@ from app.routes.documents import _content_disposition
 from app.services.emailer import (envoyer_email, convocation_sujet, convocation_texte, pv_email_texte,
                                   adresse_publique)
 from app.services.pv_pdf import generer_pv_pdf
+from app.services import texte_riche
 from app.schemas import (
     ModeleResolutionOut, ResolutionsTypesIn,
     MaReponseOut, PersonneCourteOut, PresenceIn, PresencesOut, ReponseAgIn,
@@ -42,7 +43,7 @@ def _resolution_out(db: Session, r: Resolution) -> ResolutionOut:
     resultat = calculer_statut_resolution(r, lots, votes)
     return ResolutionOut(
         id=r.id, ag_id=r.ag_id, numero=r.numero, libelle=r.libelle,
-        texte=r.texte, majorite=r.majorite, nature=r.nature or "autre", exercice_id=r.exercice_id,
+        texte=texte_riche.nettoyer_texte_riche(r.texte), majorite=r.majorite, nature=r.nature or "autre", exercice_id=r.exercice_id,
         statut=r.statut,
         second_vote_de_id=r.second_vote_de_id, amendee=bool(r.amendee), cle_id=r.cle_id,
         cle_nom=r.cle.nom if r.cle is not None else "",
@@ -297,6 +298,7 @@ def add_resolution(ag_id: int, data: ResolutionIn, db: Session = Depends(get_db)
         raise HTTPException(400, f"Majorité inconnue : {data.majorite}")
     _controler_resolution(ag, data.majorite, data.nature)
     valeurs = data.model_dump()
+    valeurs["texte"] = texte_riche.nettoyer_texte_riche(data.texte)
     valeurs["exercice_id"] = _exercice_approuve(db, copro, data)
     valeurs["cle_id"] = _cle_resolution(db, copro, data)
     _mandat_resolution(db, copro, data, valeurs)
@@ -322,6 +324,7 @@ def update_resolution(res_id: int, data: ResolutionIn, request: Request, effacer
         raise HTTPException(400, f"Majorité inconnue : {data.majorite}")
     _controler_resolution(r.ag, data.majorite, data.nature)
     valeurs = data.model_dump()
+    valeurs["texte"] = texte_riche.nettoyer_texte_riche(data.texte)
     valeurs["exercice_id"] = _exercice_approuve(db, copro, data)
     valeurs["cle_id"] = _cle_resolution(db, copro, data)
     _mandat_resolution(db, copro, data, valeurs)

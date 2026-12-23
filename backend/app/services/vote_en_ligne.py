@@ -13,6 +13,7 @@ from datetime import date, datetime
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.services import texte_riche
 from app.models.ag import AG, AgReponse, Resolution, Vote
 from app.models.lot import Lot
 from app.models.user import User
@@ -121,7 +122,8 @@ def etat(db: Session, ag: AG, user: User) -> dict:
     lots, votes = cles.votants(db, ag.copropriete_id, r)
     res = calculer_statut_resolution(r, lots, votes)
     return {
-        "resolution": {"id": r.id, "numero": r.numero, "libelle": r.libelle, "texte": r.texte or "",
+        "resolution": {"id": r.id, "numero": r.numero, "libelle": r.libelle,
+                       "texte": texte_riche.nettoyer_texte_riche(r.texte),
                        "majorite": r.majorite, "ouvert_le": r.vote_ouvert_le},
         "peut_voter": peut_voter(db, ag, user),
         "mes_lots": mes_lots(db, ag, r, user),
