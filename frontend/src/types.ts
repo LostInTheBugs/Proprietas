@@ -488,6 +488,7 @@ export interface Document {
   libelle: string;
   fichier: string;
   emplacement?: "" | "drive" | "attente";   // "drive" : rangé sur le drive ; "attente" : sur le serveur, en attente du drive
+  taille?: number | null;
   date_ajout: string;
 }
 
