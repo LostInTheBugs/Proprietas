@@ -298,7 +298,10 @@ def add_resolution(ag_id: int, data: ResolutionIn, db: Session = Depends(get_db)
         raise HTTPException(400, f"Majorité inconnue : {data.majorite}")
     _controler_resolution(ag, data.majorite, data.nature)
     valeurs = data.model_dump()
-    valeurs["texte"] = texte_riche.nettoyer_texte_riche(data.texte)
+    try:
+        valeurs["texte"] = texte_riche.nettoyer_texte_riche(data.texte)
+    except texte_riche.TableauTropGrand as exc:
+        raise HTTPException(422, str(exc))
     valeurs["exercice_id"] = _exercice_approuve(db, copro, data)
     valeurs["cle_id"] = _cle_resolution(db, copro, data)
     _mandat_resolution(db, copro, data, valeurs)
@@ -324,7 +327,10 @@ def update_resolution(res_id: int, data: ResolutionIn, request: Request, effacer
         raise HTTPException(400, f"Majorité inconnue : {data.majorite}")
     _controler_resolution(r.ag, data.majorite, data.nature)
     valeurs = data.model_dump()
-    valeurs["texte"] = texte_riche.nettoyer_texte_riche(data.texte)
+    try:
+        valeurs["texte"] = texte_riche.nettoyer_texte_riche(data.texte)
+    except texte_riche.TableauTropGrand as exc:
+        raise HTTPException(422, str(exc))
     valeurs["exercice_id"] = _exercice_approuve(db, copro, data)
     valeurs["cle_id"] = _cle_resolution(db, copro, data)
     _mandat_resolution(db, copro, data, valeurs)

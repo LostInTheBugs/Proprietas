@@ -111,8 +111,11 @@ html.dark {
 .chart-axis { stroke: #cbd5e1; }
 .dark .chart-axis { stroke: #334155; }
 
-/* Texte détaillé des résolutions : sous-ensemble HTML limité (p, br, strong, em, u, ul, ol, li, h3),
-   affiché tel quel (cards, vote en ligne) et dans l'éditeur visuel. */
+/* Texte détaillé des résolutions : sous-ensemble HTML limité (p, br, strong, em, u, ul, ol, li, h3,
+   table, thead, tbody, tr, th, td), affiché tel quel (cards, vote en ligne, historique) et dans
+   l'éditeur visuel. Un tableau large fait défiler le bloc horizontalement (mobile) sans barre
+   verticale parasite. */
+.texte-riche { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 .texte-riche p { margin: 0.25rem 0; }
 .texte-riche > :first-child { margin-top: 0; }
 .texte-riche > :last-child { margin-bottom: 0; }
@@ -124,3 +127,9 @@ html.dark {
 .texte-riche strong { font-weight: 700; }
 .texte-riche em { font-style: italic; }
 .texte-riche u { text-decoration: underline; }
+.texte-riche table { border-collapse: collapse; margin: 0.35rem 0; }
+.texte-riche th, .texte-riche td { border: 1px solid #cbd5e1; padding: 0.2rem 0.4rem; vertical-align: top; text-align: left; min-width: 4rem; }
+.texte-riche th { background: #f1f5f9; font-weight: 600; }
+.texte-riche td p, .texte-riche th p { margin: 0; }
+.dark .texte-riche th, .dark .texte-riche td { border-color: #475569; }
+.dark .texte-riche th { background: #1e293b; }
