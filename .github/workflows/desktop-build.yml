@@ -3,6 +3,9 @@ name: desktop-build
 on:
   workflow_dispatch:
   push:
+    # Un push de tag ne déclenche plus le build : les filtres paths sont ignorés sur les tags,
+    # et la file macos-latest est saturée. Le build reste lançable à la main (workflow_dispatch).
+    branches: ['**']
     paths:
       - 'desktop/**'
       - '.github/workflows/desktop-build.yml'
