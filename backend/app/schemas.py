@@ -714,6 +714,8 @@ class PaiementIn(BaseModel):
     montant: Montant
     libelle: str = "Virement"
     repartition: List[PaiementPart]
+    # Lettrage facultatif : appel sur lequel imputer le paiement en priorité.
+    appel_id: Optional[int] = None
 
 
 class RepartitionLot(BaseModel):
@@ -824,6 +826,7 @@ class MouvementOut(MouvementIn):
     paye_le: Optional[date] = None   # facture réglée après sa date : date du paiement
     cle_nom: str = ""                # nom de la clé de répartition (« » : charges générales)
     avance_par_nom: str = ""
+    appel_libelle: str = ""          # libellé de l'appel sur lequel le paiement est lettré
 
 
 # ---------- Etat daté / récap ----------
@@ -1634,6 +1637,7 @@ class DecompteLigne(BaseModel):
     restant_du_charges: float = 0.0
     restant_du_fonds: float = 0.0
     echu: bool = False
+    lettre: bool = False
 
 
 class RecouvrementActeOut(BaseModel):
@@ -2013,6 +2017,20 @@ class PlanReglementLigneOut(BaseModel):
     appel_exercice_id: Optional[int] = None
     appel_exercice_annee: Optional[int] = None
     appele: bool = False
+    credit_impute: bool = False
+
+
+class PlanReglementCreditIn(BaseModel):
+    exercice_annee: int
+
+
+class AppelLettrageOut(BaseModel):
+    id: int
+    libelle: str = ""
+    nature: str = "provisions"
+    exercice_annee: int
+    date_echeance: Optional[date] = None
+    restant_du: Decimal = Decimal("0")
 
 
 class PlanReglementArrieresIn(BaseModel):

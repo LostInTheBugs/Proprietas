@@ -6,6 +6,7 @@ import type {
   PlanReglement,
   PlanReglementApercu,
   PlanReglementArrieres,
+  PlanReglementCreditResult,
   PlanReglementEnsemble,
   PlanReglementEnvoi,
   PlanReglementRappel,
@@ -18,6 +19,7 @@ const STATUT_COULEUR: Record<string, "green" | "red" | "amber" | "slate" | "indi
   en_cours: "indigo",
   en_retard: "red",
   credit: "slate",
+  credit_impute: "green",
 };
 
 const LIBELLE_TYPE: Record<string, string> = {
@@ -80,6 +82,9 @@ export default function SommesDues() {
   const [apercuLigne, setApercuLigne] = useState<number | null>(null);
   const [arrieresApercu, setArrieresApercu] = useState<PlanReglementArrieres | null>(null);
   const [dateArrieres, setDateArrieres] = useState(aujourdHui());
+  const [exercices, setExercices] = useState<{ id: number; annee: number; cloture?: boolean }[]>([]);
+  const [creditLigne, setCreditLigne] = useState<{ ligneId: number; lot: string; nom: string; credit: number } | null>(null);
+  const [creditAnnee, setCreditAnnee] = useState(String(new Date().getFullYear() + 1));
 
   const plan = plans.find((p) => p.id === selectionId) ?? null;
 
@@ -305,6 +310,36 @@ export default function SommesDues() {
           ? `${res.appels_crees} appel(s) d'arriérés créé(s) dans l'exercice ${res.exercice_annee}`
           : "Aucun nouvel appel d'arriérés créé."
       );
+      await load();
+      await loadRappels(plan.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function ouvrirCredit(l: PlanReglement["lignes"][number]) {
+    setError("");
+    setMessage("");
+    setCreditLigne({ ligneId: l.id, lot: l.lot_numero, nom: l.personne_nom, credit: -l.montant_du });
+    setCreditAnnee(String(new Date().getFullYear() + 1));
+    api.get<{ id: number; annee: number; cloture?: boolean }[]>("/exercices")
+      .then(setExercices)
+      .catch(() => setExercices([]));
+  }
+
+  async function imputerCredit() {
+    if (!plan || !creditLigne) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.post<PlanReglementCreditResult>(
+        `/plans-reglement/${plan.id}/lignes/${creditLigne.ligneId}/imputer-credit`,
+        { exercice_annee: Number(creditAnnee) });
+      setCreditLigne(null);
+      setMessage(`Crédit de ${fmtEUR(res.credit)} imputé sur les provisions ${res.exercice_annee} ` +
+        `(${res.avoirs.length} avoir(s) lettré(s)).`);
       await load();
       await loadRappels(plan.id);
     } catch (e) {
@@ -627,7 +662,13 @@ export default function SommesDues() {
                                onChange={(e) => setEdits(edits.map((x) => x.id === l.id ? { ...x, rappel_actif: e.target.checked } : x))} />
                       </td>
                       <td className="px-2 py-2 text-right whitespace-nowrap">
-                        {plan.statut === "actif" && l.statut !== "credit" && l.reste > 0.005 && (
+                        {plan.statut === "actif" && l.montant_du < 0 && !l.credit_impute && (
+                          <button className="rounded-lg px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50"
+                                  onClick={() => ouvrirCredit(l)} data-bouton={`imputer-credit-${l.id}`}>
+                            Imputer sur les provisions
+                          </button>
+                        )}
+                        {plan.statut === "actif" && l.statut !== "credit" && l.statut !== "credit_impute" && l.reste > 0.005 && (
                           <button className="rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50"
                                   onClick={() => ouvrirApercu(l.id)} data-bouton={`rappel-ligne-${l.id}`}>
                             Rappel
@@ -675,6 +716,34 @@ export default function SommesDues() {
           )}
         </Card>
       )}
+
+      <Modal open={creditLigne !== null} title="Imputer le crédit sur les provisions"
+             onClose={() => setCreditLigne(null)}>
+        {creditLigne && (
+          <div className="space-y-4 text-sm">
+            <p className="text-slate-600">
+              Crédit de <b className="tabular-nums">{fmtEUR(creditLigne.credit)}</b> pour{" "}
+              <b>{creditLigne.nom}</b> (lot {creditLigne.lot}). Un avoir interne hors banque réduira
+              ses provisions non payées de l'exercice choisi, dans l'ordre d'échéance, jusqu'à
+              épuisement du crédit. Aucun mouvement bancaire n'est créé.
+            </p>
+            <Select label="Exercice des provisions" value={creditAnnee}
+                    onChange={(e) => setCreditAnnee(e.target.value)} data-champ="exercice-credit">
+              {(exercices.length > 0 ? exercices : [{ id: 0, annee: Number(creditAnnee) }]).map((ex) => (
+                <option key={ex.id || ex.annee} value={ex.annee}>
+                  {ex.annee}{ex.cloture ? " (clôturé)" : ""}
+                </option>
+              ))}
+            </Select>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setCreditLigne(null)}>Annuler</Button>
+              <Button onClick={imputerCredit} disabled={busy} data-bouton="confirmer-imputation-credit">
+                Imputer le crédit
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={arrieresApercu !== null} title="Appeler les arriérés constatés en AG"
              onClose={() => setArrieresApercu(null)} wide>

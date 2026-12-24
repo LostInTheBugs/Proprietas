@@ -25,6 +25,7 @@ from app.schemas import (
     PlanReglementApercuOut,
     PlanReglementArrieresIn,
     PlanReglementArrieresOut,
+    PlanReglementCreditIn,
     PlanReglementEnvoiOut,
     PlanReglementEnsembleOut,
     PlanReglementIn,
@@ -90,6 +91,7 @@ def _plan_out(db: Session, plan: PlanReglement, av: dict, user: User,
             appel_exercice_id=appel.exercice_id if appel is not None else None,
             appel_exercice_annee=appel_ex.annee if appel_ex is not None else None,
             appele=bool(info.get("appele")),
+            credit_impute=bool(ligne.credit_impute),
         ))
         if info["montant_du"] > 0:
             total_du = arrondi(total_du + info["montant_du"])
@@ -328,3 +330,21 @@ def appeler_arrieres(plan_id: int, data: PlanReglementArrieresIn, request: Reque
                              f"{ex.annee}, total {ap['total']:.2f} €")
     db.commit()
     return PlanReglementArrieresOut(**ap)
+
+
+@router.post("/{plan_id}/lignes/{ligne_id}/imputer-credit")
+def imputer_credit(plan_id: int, ligne_id: int, data: PlanReglementCreditIn, request: Request,
+                   db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+    """Impute le crédit d'une ligne (montant négatif) sur les provisions de l'exercice choisi."""
+    copro = get_or_create_copro(db, user)
+    plan = _plan_ou_404(db, copro, plan_id)
+    ligne = next((l for l in plan.lignes if l.id == ligne_id), None)
+    if ligne is None:
+        raise HTTPException(404, "Ligne introuvable dans ce plan")
+    res = svc.imputer_credit(db, copro, plan, ligne, data.exercice_annee)
+    audit.enregistrer(db, "plan_reglement_credit_impute", user=user, copro_id=copro.id, request=request,
+                      detail=f"« {plan.libelle} » — ligne #{ligne.id} : crédit {res['credit']:.2f} € imputé "
+                             f"sur l'exercice {res['exercice_annee']} ({len(res['avoirs'])} avoir(s))")
+    db.commit()
+    return {**res, "credit": float(res["credit"]), "impute": float(res["impute"]),
+            "avoirs": [{**a, "montant": float(a["montant"])} for a in res["avoirs"]]}

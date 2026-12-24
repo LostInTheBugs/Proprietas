@@ -541,7 +541,7 @@ def list_mouvements(exercice_id: int, db: Session = Depends(get_db), user: User 
 
 
 TYPES_MOUVEMENT = ("encaissement", "depense")
-CATEGORIES_MOUVEMENT = ("charges", "fonds_travaux", "travaux", "assurance", "energie", "entretien", "autre")
+CATEGORIES_MOUVEMENT = ("charges", "fonds_travaux", "travaux", "assurance", "energie", "entretien", "autre", "avoir")
 
 
 def _controler_mouvement(db: Session, copro, data: MouvementIn, mouvement=None) -> bool:
@@ -562,6 +562,15 @@ def _controler_mouvement(db: Session, copro, data: MouvementIn, mouvement=None) 
                                           .filter(AppelFonds.id == data.appel_id,
                                                   Exercice.copropriete_id == copro.id).first()):
         raise HTTPException(422, "Cet appel de fonds n'appartient pas à la copropriété.")
+    if data.appel_id is not None and data.lot_id is not None:
+        # Un lettrage vers un appel qui ne porte pas de part sur ce lot (ni sur son ensemble) est refusé.
+        lot = db.get(Lot, data.lot_id)
+        ids = [l.id for l in ensembles.membres(db, lot)] if lot is not None else []
+        if not db.query(AppelLot).filter(AppelLot.appel_id == data.appel_id,
+                                         AppelLot.lot_id.in_(ids)).first():
+            raise HTTPException(422, "Cet appel ne concerne pas ce lot (ni son ensemble) : lettrage refusé.")
+    if data.categorie == "avoir" and data.type != "encaissement":
+        raise HTTPException(422, "La catégorie « avoir » est réservée à un encaissement interne.")
     if data.contrat_id is not None and not db.query(Contrat).filter(
             Contrat.id == data.contrat_id, Contrat.copropriete_id == copro.id).first():
         raise HTTPException(422, "Ce contrat n'appartient pas à la copropriété.")
@@ -574,14 +583,15 @@ def _controler_mouvement(db: Session, copro, data: MouvementIn, mouvement=None) 
             raise HTTPException(422, "Une clé de répartition ne s'applique qu'à une dépense commune (pas à un lot, "
                                      "ni à un encaissement ou un remboursement d'avance).")
         cles.controler(db, copro.id, data.cle_id)
-    return avances.controler(db, copro, data, mouvement)
+    return avances.controler(db, copro, data, mouvement) or data.categorie == "avoir"
 
 
 def _resume_mouvement(m) -> str:
     sens = "+" if m.type == "encaissement" else "−"
     montant = f"{D(m.montant or 0):.2f}".replace(".", ",")
     return (f"{m.date:%d/%m/%Y} « {m.libelle} » {m.categorie} {sens}{montant} €"
-            + (f" lot #{m.lot_id}" if m.lot_id else ""))
+            + (f" lot #{m.lot_id}" if m.lot_id else "")
+            + (f" lettré appel #{m.appel_id}" if m.appel_id else ""))
 
 
 @router.post("/exercices/{exercice_id}/mouvements", response_model=MouvementOut)

@@ -187,6 +187,7 @@ export interface Mouvement {
   montant: number;
   lot_id: number | null;
   appel_id: number | null;
+  appel_libelle?: string;
   piece_path: string;
   exercice_id?: number;
   contrat_id?: number | null;   // contrat rattaché
@@ -610,6 +611,7 @@ export interface DecompteLigne {
   restant_du_charges?: number;
   restant_du_fonds?: number;
   echu: boolean;
+  lettre?: boolean;
 }
 
 export interface RecouvrementActe {
@@ -871,6 +873,25 @@ export interface PlanReglementLigne {
   appel_exercice_id: number | null;
   appel_exercice_annee: number | null;
   appele: boolean;
+  credit_impute: boolean;
+}
+
+export interface PlanReglementCreditResult {
+  ligne_id: number;
+  exercice_id: number;
+  exercice_annee: number;
+  credit: number;
+  impute: number;
+  avoirs: { id: number; appel_id: number; montant: number; libelle: string }[];
+}
+
+export interface AppelLettrage {
+  id: number;
+  libelle: string;
+  nature: string;
+  exercice_annee: number;
+  date_echeance: string | null;
+  restant_du: number;
 }
 
 export interface PlanReglement {

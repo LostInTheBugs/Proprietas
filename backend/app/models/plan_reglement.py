@@ -48,6 +48,8 @@ class PlanReglementLigne(Base):
     rappel_actif = Column(Boolean, nullable=False, default=True, server_default=text("true"))
     # Appel d'arriérés créé depuis cette ligne (nature « arrieres ») ; NULL : ligne non encore appelée.
     appel_id = Column(Integer, ForeignKey("appels_fonds.id", ondelete="SET NULL"), nullable=True, index=True)
+    # Crédit du copropriétaire (montant_du < 0) imputé sur ses provisions par un avoir hors banque.
+    credit_impute = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     plan = relationship("PlanReglement", back_populates="lignes")
     lot = relationship("Lot")

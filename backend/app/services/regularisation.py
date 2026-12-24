@@ -33,7 +33,7 @@ from app.services import ensembles
 from app.services.country_rules import repartir_par_tantiemes
 from app.services.fonds_travaux import cotisation_fonds_travaux
 
-CATEGORIES_HORS_CHARGES = ("fonds_travaux", "travaux", "avance")   # avance : remboursement (services/avances.py)
+CATEGORIES_HORS_CHARGES = ("fonds_travaux", "travaux", "avance", "avoir")   # avance/avoir : remboursement, crédit interne
 
 
 def appel_existant(db: Session, ex) -> AppelFonds | None:

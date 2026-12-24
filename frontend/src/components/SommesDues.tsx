@@ -89,9 +89,15 @@ export function SommesDuesTuile() {
                  className="rounded-lg bg-slate-50 px-3 py-2.5">
               <p className="text-xs font-medium text-slate-500">{l.plan_libelle}</p>
               {l.montant_du < 0 ? (
-                <p className="text-sm font-medium text-slate-800">
-                  Crédit de <b className="tabular-nums">{fmtEUR(-l.montant_du)}</b> à imputer / à rembourser
-                </p>
+                l.statut === "credit_impute" ? (
+                  <p className="text-sm font-medium text-emerald-700">
+                    Crédit de <b className="tabular-nums">{fmtEUR(-l.montant_du)}</b> imputé sur les provisions.
+                  </p>
+                ) : (
+                  <p className="text-sm font-medium text-slate-800">
+                    Crédit de <b className="tabular-nums">{fmtEUR(-l.montant_du)}</b> à imputer / à rembourser
+                  </p>
+                )
               ) : l.reste <= 0.005 ? (
                 <p className="text-sm font-medium text-emerald-700">
                   À jour : {fmtEUR(l.montant_du)} dus, {fmtEUR(l.verse)} versés, reste 0,00 €.

@@ -43,6 +43,7 @@ from app.models.appel import AppelFonds, AppelLot
 from app.models.copropriete import Copropriete
 from app.models.exercice import Exercice
 from app.models.lot import Lot
+from app.models.mouvement import Mouvement
 from app.models.plan_reglement import PlanReglement, PlanReglementLigne, PlanReglementRappel
 from app.models.user import User
 from app.services import emailer, ensembles, envoi_serie, recouvrement, soldes
@@ -56,6 +57,7 @@ LIBELLES_STATUT = {
     "en_cours": "En cours",
     "en_retard": "En retard",
     "credit": "Crédit à imputer / à rembourser",
+    "credit_impute": "Crédit imputé",
 }
 
 
@@ -169,7 +171,8 @@ def calcul_avancement(db: Session, copro: Copropriete, plans: list[PlanReglement
             echeance = ligne.echeance or plan.echeance
             appele = bool(ligne.appel_id)
             if md < 0:
-                result[cle] = {"montant_du": md, "verse": D(0), "reste": md, "statut": "credit",
+                statut = "credit_impute" if ligne.credit_impute else "credit"
+                result[cle] = {"montant_du": md, "verse": D(0), "reste": md, "statut": statut,
                                "echeance": echeance, "appele": appele, "appel_id": ligne.appel_id}
                 continue
             verse = verses[cle]
@@ -267,7 +270,7 @@ def _derniers_rappels(db: Session, ligne_id: int) -> dict[str, date]:
 
 def types_dus(plan: PlanReglement, info: dict, today: date, deja: dict[str, date]) -> list[str]:
     """Types de rappel automatique à envoyer aujourd'hui pour cette ligne."""
-    if plan.statut != "actif" or info["statut"] in ("credit", "a_jour") or info["reste"] <= D("0.005"):
+    if plan.statut != "actif" or info["statut"] in ("credit", "credit_impute", "a_jour") or info["reste"] <= D("0.005"):
         return []
     echeance = info.get("echeance")
     types = []
@@ -630,3 +633,82 @@ def appeler_arrieres(db: Session, copro: Copropriete, plan: PlanReglement,
     apercu["appels_crees"] = crees
     apercu["total"] = total
     return {"exercice": ex, "appels_crees": crees, "apercu": apercu}
+
+
+def imputer_credit(db: Session, copro: Copropriete, plan: PlanReglement,
+                   ligne: PlanReglementLigne, exercice_annee: int) -> dict:
+    """Impute le crédit d'une ligne (montant négatif) sur les provisions de l'exercice choisi.
+
+    Représentation : un AVOIR par appel de provisions non payé, dans l'ordre d'échéance, jusqu'à
+    épuisement du crédit — encaissement interne `categorie="avoir"`, `hors_banque=True`, lettré sur
+    l'appel (`appel_id`). Aucune part d'appel n'est modifiée (les appels et la régularisation des
+    charges restent justes) et la trésorerie bancaire ne bouge pas.
+    """
+    if plan.statut != "actif":
+        raise HTTPException(409, "Plan clos : aucun crédit n'est imputé.")
+    credit = arrondi(-D(ligne.montant_du or 0))
+    if credit <= D("0.005"):
+        raise HTTPException(422, "Cette ligne n'est pas un crédit du copropriétaire.")
+    if ligne.credit_impute:
+        raise HTTPException(409, "Ce crédit est déjà imputé sur les provisions.")
+    ex = (db.query(Exercice)
+          .filter(Exercice.copropriete_id == copro.id, Exercice.annee == exercice_annee).first())
+    if ex is None:
+        raise HTTPException(422, f"Aucun exercice {exercice_annee} dans cette copropriété.")
+    if ex.cloture or ex.comptes_approuves_le is not None:
+        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
+        raise HTTPException(422, f"Impossible d'imputer un crédit sur l'exercice {ex.annee} : "
+                                 f"l'exercice est {etat}.")
+    lot = ligne.lot if ligne.lot is not None else db.get(Lot, ligne.lot_id)
+    if lot is None:
+        raise HTTPException(422, "Lot de la ligne introuvable.")
+    ids = [l.id for l in ensembles.membres(db, lot)]
+    lignes_appels = (db.query(AppelFonds, AppelLot)
+                     .join(AppelLot, AppelLot.appel_id == AppelFonds.id)
+                     .filter(AppelFonds.exercice_id == ex.id,
+                             AppelFonds.nature == "provisions",
+                             AppelFonds.regularisation_de_id.is_(None),
+                             AppelFonds.reprise_etat_id.is_(None),
+                             AppelLot.lot_id.in_(ids))
+                     .order_by(AppelFonds.date_echeance, AppelFonds.date_emission, AppelFonds.id).all())
+    # Appels uniques dans l'ordre d'échéance (un appel peut porter une part sur plusieurs lots).
+    ordre: list[AppelFonds] = []
+    vus = set()
+    for appel, _part in lignes_appels:
+        if appel.id not in vus:
+            vus.add(appel.id)
+            ordre.append(appel)
+    vent = recouvrement.ventilation_lot(db, copro, lot)
+    rest_par_appel: dict[int, D] = {}
+    for l in vent["lignes"]:
+        rest_par_appel[l["appel_id"]] = arrondi(rest_par_appel.get(l["appel_id"], D(0)) + D(l["restant_du"]))
+    disponibilités = [(appel, rest_par_appel.get(appel.id, D(0))) for appel in ordre
+                      if rest_par_appel.get(appel.id, D(0)) > D("0.005")]
+    dispo = arrondi(somme(r for _, r in disponibilités))
+    if dispo < credit:
+        raise HTTPException(422, f"Crédit de {credit:.2f} € : seuls {dispo:.2f} € de provisions non payées "
+                                 f"sont disponibles sur l'exercice {exercice_annee}."
+                            .replace(".", ","))
+    jour = date.today() if date.today().year == ex.annee else date(ex.annee, 1, 1)
+    reste = credit
+    avoirs = []
+    for appel, dispo_appel in disponibilités:
+        if reste <= D("0.005"):
+            break
+        x = arrondi(min(reste, dispo_appel))
+        if x <= D("0.005"):
+            continue
+        m = Mouvement(copropriete_id=copro.id, exercice_id=ex.id, date=jour,
+                      libelle=(f"Avoir — crédit constaté en AG — {plan.libelle} — "
+                               f"lot {lot.numero} — appel #{appel.id}"),
+                      type="encaissement", categorie="avoir", montant=x,
+                      lot_id=ligne.lot_id, appel_id=appel.id, hors_banque=True)
+        db.add(m)
+        db.flush()
+        avoirs.append({"id": m.id, "appel_id": appel.id, "montant": x,
+                       "libelle": appel.libelle or ""})
+        reste = arrondi(reste - x)
+    ligne.credit_impute = True
+    db.flush()
+    return {"ligne_id": ligne.id, "exercice_id": ex.id, "exercice_annee": ex.annee,
+            "credit": credit, "impute": credit, "avoirs": avoirs}
