@@ -1,3 +1,7 @@
+## À venir
+
+- Drive WebDAV : un serveur qui n'annonce pas la taille d'un fichier (`getcontentlength` absent ou invalide, plus de 18 chiffres ou non numérique) n'est plus pris pour un serveur où le fichier n'existe pas. La taille annoncée vaut alors 0 comme avant la version 2026.12.027 ; `None` reste réservé à un fichier introuvable (404) ou à un dossier. Un document présent sur un tel serveur redevient donc visible et reconnu par le contrôle d'existence, et la liste de l'arbre du drive rend de nouveau des tailles entières.
+
 ## 2026.12.027 — 2026-12-24
 
 - Texte détaillé d'une résolution : un `colspan` ou `rowspan` de plus de 3 chiffres (une chaîne de plusieurs milliers de chiffres, par exemple) ne provoque plus d'erreur 500 à l'enregistrement ; la valeur est ignorée et la cellule n'est pas fusionnée, comme pour toute valeur hors 1 à 12. « 007 » vaut 7, « 0007 » vaut 1 ; un texte déjà stocké reste lisible sans changement. Autres valeurs numériques venues de l'extérieur : le `mandataire_id` du formulaire public (1 à 9 chiffres, sinon ignoré comme une valeur non numérique), l'en-tête `Content-Length` d'un envoi de document (1 à 18 chiffres, sinon refus 400 ou 413 avec le message existant), la version de format d'une sauvegarde importée (entier ou chaîne de 1 à 6 chiffres, sinon 422 « Sauvegarde invalide ») et la taille annoncée par un serveur WebDAV (1 à 18 chiffres, sinon taille inconnue) ne provoquent plus d'erreur 500.
