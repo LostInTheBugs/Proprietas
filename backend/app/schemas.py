@@ -936,14 +936,14 @@ class RecapOut(BaseModel):
     exercice_id: int
     annee: int
     budget_previsionnel: float = 0.0
-    encaisse: float = 0.0
+    encaisse: Optional[float] = 0.0      # None pour un copropriétaire : total des paiements de tous les lots
     depense: float = 0.0
     solde_caisse: float = 0.0
     # Trésorerie actuelle (solde de la base de l'historique + mouvements depuis), par compte.
     tresorerie_syndicat: float = 0.0
     tresorerie_fonds_travaux: float = 0.0
     tresorerie_depuis: Optional[date] = None   # solde bancaire de départ (base de l'historique)
-    fonds_travaux_encaisse: float = 0.0
+    fonds_travaux_encaisse: Optional[float] = 0.0   # None pour un copropriétaire, comme `encaisse`
     appels_en_cours: int = 0
     lots: List[EtatDateLot] = []
     ensembles: List[EnsembleSolde] = []   # une entrée par ensemble (lot séparé ou lot principal + annexes)

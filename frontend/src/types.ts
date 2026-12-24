@@ -245,13 +245,13 @@ export interface Recap {
   exercice_id: number;
   annee: number;
   budget_previsionnel: number;
-  encaisse: number;
+  encaisse: number | null;             // null pour un copropriétaire (total de tous les lots, masqué)
   depense: number;
   solde_caisse: number;
   tresorerie_syndicat: number;        // solde de la base de l'historique + mouvements depuis
   tresorerie_fonds_travaux: number;
   tresorerie_depuis: string | null;   // date du solde bancaire de départ (null : la trésorerie part de 0)
-  fonds_travaux_encaisse: number;
+  fonds_travaux_encaisse: number | null;
   appels_en_cours: number;
   nb_lots: number;
   regime_petite_copro: boolean;

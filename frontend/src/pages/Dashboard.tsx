@@ -49,7 +49,8 @@ export default function Dashboard() {
     );
   }
 
-  const tauxRecouvrement = recap.budget_previsionnel > 0 ? (recap.encaisse / recap.budget_previsionnel) * 100 : 0;
+  const tauxRecouvrement = recap.budget_previsionnel > 0 && recap.encaisse != null
+    ? (recap.encaisse / recap.budget_previsionnel) * 100 : 0;
   // Lots non séparables : une ligne par ensemble (lot principal + annexes).
   const unites: EnsembleSolde[] = recap.ensembles ?? recap.lots.map((l) => ({ ...l, annexes: [] as Lot[] }));
   // Exercices pas encore régularisés : soldes incomplets, colonne « Estimé ».
@@ -98,9 +99,10 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="Budget prévisionnel" value={fmtEUR(recap.budget_previsionnel)} />
-        <Stat label="Encaissé" value={fmtEUR(recap.encaisse)} sub={`${tauxRecouvrement.toFixed(0)} % du budget`} accent />
+        <Stat label="Encaissé" value={recap.encaisse == null ? "—" : fmtEUR(recap.encaisse)}
+          sub={recap.encaisse == null ? "réservé au syndic" : `${tauxRecouvrement.toFixed(0)} % du budget`} accent />
         <Stat label="Dépensé" value={fmtEUR(recap.depense)} sub={`Solde en caisse de l'exercice : ${fmtEUR(recap.solde_caisse)}`} />
-        <Stat label="Fonds de travaux" value={fmtEUR(recap.fonds_travaux_encaisse)} sub="Cotisations de l'exercice" />
+        <Stat label="Fonds de travaux" value={recap.fonds_travaux_encaisse == null ? "—" : fmtEUR(recap.fonds_travaux_encaisse)} sub="Cotisations de l'exercice" />
       </div>
 
       <MesAvances />
@@ -283,12 +285,12 @@ export default function Dashboard() {
       </div>
 
       <div className="grid items-start gap-6 lg:grid-cols-2">
-        <Card title="Situation par lot (état daté)" action={
+        <Card title={isSyndic ? "Situation par lot (état daté)" : "Ma situation"} action={
           unites.some((u) => u.annexes.length > 0)
             ? <span className="text-xs text-slate-500">lots non séparables regroupés</span> : undefined
         }>
           {recap.lots.length === 0 ? (
-            <Empty text="Aucun lot — créez les lots dans l'onglet Lots & occupants." />
+            <Empty text={isSyndic ? "Aucun lot — créez les lots dans l'onglet Lots & occupants." : "Aucun lot à votre nom dans cette copropriété."} />
           ) : (
             <div className="overflow-x-auto">
             <SoldesARegulariser exercices={attente} syndic={isSyndic} />

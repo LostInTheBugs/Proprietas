@@ -831,11 +831,19 @@ def charges_recuperables_pdf(annee: int, personne_id: int, detail: int = 1, db: 
 # ---------- Récapitulatif (dashboard) ----------
 @router.get("/recap", response_model=RecapOut)
 def recap(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Tableau de bord. Le syndic voit toute la copropriété ; un copropriétaire seulement SES lots et
+    ensembles (annexes comprises) et les agrégats collectifs (budget, dépenses, trésorerie, exercices
+    à régulariser). Les totaux des paiements de tous les lots (encaissé de l'exercice, cotisations au
+    fonds de travaux) lui sont masqués : avec peu de copropriétaires, ils permettraient de déduire ce
+    que les autres ont payé."""
     copro = get_or_create_copro(db, user)
+    syndic = user.role == "syndic"
 
     # Régime « petite copropriété » (art. 41-8, voir country_rules.regime_petite_copro) :
     # calculé avant le garde ci-dessous pour rester renseigné même sans exercice.
-    lots = db.query(Lot).filter(Lot.copropriete_id == copro.id).all()
+    tous_lots = db.query(Lot).filter(Lot.copropriete_id == copro.id).all()
+    # Un copropriétaire ne voit que ses lots ; l'annexe porte le propriétaire de son lot principal.
+    lots = tous_lots if syndic else [l for l in tous_lots if l.proprietaire_id == user.id]
     regime = regime_copro(db, copro.id)
     regime_out = dict(regime_petite_copro=regime["petite"], nb_lots_principaux=regime["nb_lots_principaux"],
                       budget_moyen_3_exercices=regime["budget_moyen"])
@@ -844,7 +852,7 @@ def recap(db: Session = Depends(get_db), user: User = Depends(get_current_user))
     if not ex:
         ex = db.query(Exercice).filter(Exercice.copropriete_id == copro.id).order_by(Exercice.annee.desc()).first()
     if not ex:
-        return RecapOut(exercice_id=0, annee=0, nb_lots=len(lots), **regime_out)
+        return RecapOut(exercice_id=0, annee=0, nb_lots=len(tous_lots), **regime_out)
 
     budget = somme(b.montant for b in ex.budget_lines)
     mouvements = db.query(Mouvement).filter(Mouvement.exercice_id == ex.id).all()
@@ -881,19 +889,19 @@ def recap(db: Session = Depends(get_db), user: User = Depends(get_current_user))
     return RecapOut(
         exercice_id=ex.id, annee=ex.annee,
         budget_previsionnel=arrondi(budget),
-        encaisse=arrondi(encaisse), depense=arrondi(depense),
+        encaisse=arrondi(encaisse) if syndic else None, depense=arrondi(depense),
         # Ce qui est réellement entré et sorti de la banque sur l'exercice : sans les avances payées par une
         # personne ni leurs déductions, avec les remboursements (services/avances.py).
         solde_caisse=arrondi(somme(m.montant for m in mouvements if m.type == "encaissement" and not m.hors_banque)
                              - somme(m.montant for m in mouvements
                                      if m.type == "depense" and not m.hors_banque and not m.a_payer)),
-        fonds_travaux_encaisse=arrondi(ft_encaisse),
+        fonds_travaux_encaisse=arrondi(ft_encaisse) if syndic else None,
         **{f"tresorerie_{k}": v for k, v in reprise.tresorerie(db, copro.id).items()},
         appels_en_cours=appels_en_cours,
         lots=lots_out,
         a_regulariser=[{k: v for k, v in a.items() if k not in ("ecarts", "ft")} for a in attente],
         ensembles=ens_out,
-        nb_lots=len(lots),
+        nb_lots=len(tous_lots),
         **regime_out,
     )
 
