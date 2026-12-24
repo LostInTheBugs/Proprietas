@@ -353,6 +353,10 @@ def delete_appel(appel_id: int, request: Request, db: Session = Depends(get_db),
         raise HTTPException(422, f"Impossible de supprimer un appel de l'exercice {ex.annee} : l'exercice est {etat}.")
     detail = (f"Exercice {ex.annee if ex else '?'} — « {appel.libelle} », total {_eur(appel.montant_total)} €, "
               f"{len(appel.parts)} part(s)")
+    # Appel d'arriérés supprimé : la ligne du plan de règlement redevient « non appelée ».
+    from app.models.plan_reglement import PlanReglementLigne
+    for ligne_plan in db.query(PlanReglementLigne).filter(PlanReglementLigne.appel_id == appel.id).all():
+        ligne_plan.appel_id = None
     db.delete(appel)
     audit.enregistrer(db, "appel_supprime", user=user, copro_id=copro.id, request=request, detail=detail)
     db.commit()
@@ -365,6 +369,9 @@ def _controler_appel_modifiable(db: Session, appel: AppelFonds, ex: Exercice) ->
     if appel.regularisation_de_id is not None:
         raise HTTPException(422, "Appel de régularisation des charges : il est recalculé depuis l'écran de "
                                  "régularisation, pas modifié ici.")
+    if (appel.nature or "provisions") == "arrieres":
+        raise HTTPException(422, "Appel d'arriérés constatés en AG : ses montants viennent du plan de règlement "
+                                 "et ne se modifient pas ici (le supprimer libère la ligne du plan).")
     if ex.cloture or ex.comptes_approuves_le is not None:
         etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
         raise HTTPException(422, f"Impossible de modifier un appel de l'exercice {ex.annee} : l'exercice est {etat}.")
@@ -460,8 +467,8 @@ def _controler_regeneration(db: Session, ex: Exercice) -> list[AppelFonds]:
               or (a.nature or "provisions") != "provisions" or a.cle_id is not None]
     if autres:
         raise HTTPException(422, "La régénération ne s'applique qu'aux appels de provisions générés depuis le budget : "
-                                 f"{len(autres)} appel(s) de l'exercice ne peuvent pas être recréés (travaux, clé de "
-                                 "répartition, reprise ou régularisation).")
+                                 f"{len(autres)} appel(s) de l'exercice ne peuvent pas être recréés (travaux, arriérés, "
+                                 "clé de répartition, reprise ou régularisation).")
     ids = [a.id for a in appels]
     if ids:
         q = db.query(Mouvement).filter(Mouvement.appel_id.in_(ids))
@@ -552,7 +559,7 @@ def list_mouvements(exercice_id: int, db: Session = Depends(get_db), user: User 
 
 
 TYPES_MOUVEMENT = ("encaissement", "depense")
-CATEGORIES_MOUVEMENT = ("charges", "fonds_travaux", "travaux", "assurance", "energie", "entretien", "autre")
+CATEGORIES_MOUVEMENT = ("charges", "fonds_travaux", "travaux", "assurance", "energie", "entretien", "autre", "avoir")
 
 
 def _controler_mouvement(db: Session, copro, data: MouvementIn, mouvement=None) -> bool:
@@ -573,6 +580,15 @@ def _controler_mouvement(db: Session, copro, data: MouvementIn, mouvement=None) 
                                           .filter(AppelFonds.id == data.appel_id,
                                                   Exercice.copropriete_id == copro.id).first()):
         raise HTTPException(422, "Cet appel de fonds n'appartient pas à la copropriété.")
+    if data.appel_id is not None and data.lot_id is not None:
+        # Un lettrage vers un appel qui ne porte pas de part sur ce lot (ni sur son ensemble) est refusé.
+        lot = db.get(Lot, data.lot_id)
+        ids = [l.id for l in ensembles.membres(db, lot)] if lot is not None else []
+        if not db.query(AppelLot).filter(AppelLot.appel_id == data.appel_id,
+                                         AppelLot.lot_id.in_(ids)).first():
+            raise HTTPException(422, "Cet appel ne concerne pas ce lot (ni son ensemble) : lettrage refusé.")
+    if data.categorie == "avoir" and data.type != "encaissement":
+        raise HTTPException(422, "La catégorie « avoir » est réservée à un encaissement interne.")
     if data.contrat_id is not None and not db.query(Contrat).filter(
             Contrat.id == data.contrat_id, Contrat.copropriete_id == copro.id).first():
         raise HTTPException(422, "Ce contrat n'appartient pas à la copropriété.")
@@ -585,14 +601,15 @@ def _controler_mouvement(db: Session, copro, data: MouvementIn, mouvement=None) 
             raise HTTPException(422, "Une clé de répartition ne s'applique qu'à une dépense commune (pas à un lot, "
                                      "ni à un encaissement ou un remboursement d'avance).")
         cles.controler(db, copro.id, data.cle_id)
-    return avances.controler(db, copro, data, mouvement)
+    return avances.controler(db, copro, data, mouvement) or data.categorie == "avoir"
 
 
 def _resume_mouvement(m) -> str:
     sens = "+" if m.type == "encaissement" else "−"
     montant = f"{D(m.montant or 0):.2f}".replace(".", ",")
     return (f"{m.date:%d/%m/%Y} « {m.libelle} » {m.categorie} {sens}{montant} €"
-            + (f" lot #{m.lot_id}" if m.lot_id else ""))
+            + (f" lot #{m.lot_id}" if m.lot_id else "")
+            + (f" lettré appel #{m.appel_id}" if m.appel_id else ""))
 
 
 @router.post("/exercices/{exercice_id}/mouvements", response_model=MouvementOut)

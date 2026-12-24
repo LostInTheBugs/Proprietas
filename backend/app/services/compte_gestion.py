@@ -23,7 +23,9 @@ def story_compte_gestion(copro, exercice, db, el) -> None:
     mouvements = db.query(Mouvement).filter(Mouvement.exercice_id == exercice.id).all()
     # Remboursement d'une avance (catégorie « avance ») : ni une charge ni un produit (services/avances.py).
     depenses = [m for m in mouvements if m.type == "depense" and m.categorie != "avance"]
-    encaissements = [m for m in mouvements if m.type == "encaissement"]
+    # Un avoir (crédit imputé sur les provisions) est un encaissement interne hors banque : il ne
+    # compte pas dans les encaissements de trésorerie du compte de gestion.
+    encaissements = [m for m in mouvements if m.type == "encaissement" and m.categorie != "avoir"]
     # Encaissements « fonds de travaux » ou « travaux » : réservés au fonds de travaux
     # (même règle que l'imputation du décompte, recouvrement.CATEGORIES_TRAVAUX).
     enc_charges = somme(m.montant for m in encaissements if m.categorie not in ("fonds_travaux", "travaux"))
