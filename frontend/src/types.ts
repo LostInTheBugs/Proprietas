@@ -158,6 +158,9 @@ export interface AppelLot {
   id: number;
   lot_id: number;
   lot_numero: string;
+  lot_principal_id?: number | null;   // lot principal de rattachement (null : lot seul ou principal)
+  lot_principal_numero?: string;      // numéro du lot principal quand le lot est une annexe
+  proprietaire_nom?: string;          // propriétaire de l'ensemble (celui du lot principal)
   montant_charges: number;
   montant_fonds_travaux: number;
 }

@@ -8,6 +8,7 @@ import { Button, Card, Input, Modal, Select, Badge, Empty } from "../components/
 import { TableMouvements } from "../components/TableMouvements";
 import { AvancesCard } from "../components/Avances";
 import { OptionsCles, useCles, type Cle } from "../components/Cles";
+import { grouperParts, sommeCentimes } from "../ensembleAppel";
 
 export default function Comptes() {
   const { user } = useUser();
@@ -261,7 +262,9 @@ export default function Comptes() {
                           </p>
                         </div>
                         <div className="text-right">
-                          <p className="font-bold tabular-nums text-slate-800">
+                          <p className="font-bold tabular-nums text-slate-800"
+                            data-total-appel={a.id}
+                            data-montant={(a.montant_total + (a.inclut_fonds_travaux ? a.fonds_travaux_montant : 0)).toFixed(2)}>
                             {fmtEUR(a.montant_total + (a.inclut_fonds_travaux ? a.fonds_travaux_montant : 0))}
                           </p>
                           {a.inclut_fonds_travaux && (
@@ -301,13 +304,18 @@ export default function Comptes() {
                           )}
                         </div>
                       </div>
-                      <div className="mt-2 grid grid-cols-2 gap-1 text-xs sm:grid-cols-4">
-                        {a.parts.map((p) => (
-                          <div key={p.id} className="rounded bg-slate-50 px-2 py-1.5">
-                            <span className="font-medium text-slate-600">Lot {p.lot_numero}</span>
-                            <span className="block tabular-nums text-slate-700">{fmtEUR(p.montant_charges)}</span>
-                            {p.montant_fonds_travaux > 0 && (
-                              <span className="text-indigo-600">+ {fmtEUR(p.montant_fonds_travaux)} FT</span>
+                      <div className="mt-2 grid grid-cols-1 gap-1 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                        {grouperParts(a.parts).map((g) => (
+                          <div key={g.cle} className="rounded bg-slate-50 px-2 py-1.5"
+                            data-tuile-appel={a.id} data-ensemble={g.cle} data-montant={g.total.toFixed(2)}>
+                            <span className="font-medium text-slate-600">
+                              {g.libelle}{g.proprietaire ? ` — ${g.proprietaire}` : ""}
+                            </span>
+                            <span className="block tabular-nums text-slate-700">{fmtEUR(g.total)}</span>
+                            {g.fonds > 0 && (
+                              <span className="text-indigo-600">
+                                {fmtEUR(g.charges)} + {fmtEUR(g.fonds)} FT
+                              </span>
                             )}
                           </div>
                         ))}
@@ -768,15 +776,38 @@ function AppelEditModal({ appel, onClose, onSaved }: {
               La somme des parts doit rester égale au montant total ({fmtEUR(Number(montant || 0))}) et celle
               du fonds de travaux à sa part proportionnelle. Actuellement : {fmtEUR(totalParts)} + {fmtEUR(totalFtParts)} FT = {fmtEUR(totalParts + totalFtParts)}.
             </p>
-            {parts.map((p, i) => (
-              <div key={p.lot_id} className="grid grid-cols-3 items-end gap-2">
-                <span className="pb-2 text-xs font-medium text-slate-600">Lot {p.lot_numero}</span>
-                <Input label="Charges" type="number" step="0.01" value={p.montant_charges}
-                  onChange={(e) => majPart(i, "montant_charges", e.target.value)} />
-                <Input label="Fonds travaux" type="number" step="0.01" value={p.montant_fonds_travaux}
-                  onChange={(e) => majPart(i, "montant_fonds_travaux", e.target.value)} />
-              </div>
-            ))}
+            {grouperParts(appel.parts).map((g) => {
+              // Saisie conservée lot par lot (la part est stockée par lot), lignes regroupées
+              // sous leur ensemble avec un sous-total.
+              const indices = g.parts
+                .map((lp) => parts.findIndex((p) => p.lot_id === lp.lot_id))
+                .filter((i) => i >= 0);
+              const sousCharges = sommeCentimes(indices.map((i) => Number(parts[i].montant_charges || 0)));
+              const sousFt = sommeCentimes(indices.map((i) => Number(parts[i].montant_fonds_travaux || 0)));
+              return (
+                <div key={g.cle} className="rounded-lg border border-slate-100 p-2">
+                  <p className="mb-1 text-xs font-semibold text-slate-600">
+                    {g.libelle}{g.proprietaire ? ` — ${g.proprietaire}` : ""}
+                  </p>
+                  {indices.map((i) => (
+                    <div key={parts[i].lot_id} className="grid grid-cols-3 items-end gap-2">
+                      <span className="pb-2 text-xs font-medium text-slate-600">Lot {parts[i].lot_numero}</span>
+                      <Input label="Charges" type="number" step="0.01" value={parts[i].montant_charges}
+                        onChange={(e) => majPart(i, "montant_charges", e.target.value)} />
+                      <Input label="Fonds travaux" type="number" step="0.01" value={parts[i].montant_fonds_travaux}
+                        onChange={(e) => majPart(i, "montant_fonds_travaux", e.target.value)} />
+                    </div>
+                  ))}
+                  {indices.length > 1 && (
+                    <p className="mt-1 text-right text-xs tabular-nums text-slate-500"
+                      data-sous-total-ensemble={g.cle}
+                      data-montant={sommeCentimes([sousCharges, sousFt]).toFixed(2)}>
+                      Sous-total {g.libelle} : {fmtEUR(sousCharges)} + {fmtEUR(sousFt)} FT = {fmtEUR(sommeCentimes([sousCharges, sousFt]))}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
         <div className="flex justify-end gap-2">
