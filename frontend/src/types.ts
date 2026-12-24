@@ -845,3 +845,106 @@ export interface CompteBloque {
   bloque_definitif_le: string | null;
   coproprietes: string[];
 }
+
+// ---------- Plans de règlement : sommes dues décidées en AG (tâche 143) ----------
+export interface PlanReglementLigne {
+  id: number;
+  lot_id: number;
+  lot_numero: string;
+  libelle_ensemble: string;
+  personne_id: number | null;
+  personne_nom: string;
+  personne_email: string;
+  adresse: string;
+  notification_postale: boolean;
+  montant_du: number;
+  verse: number;
+  reste: number;
+  echeance: string | null;
+  rappel_actif: boolean;
+  statut: string;
+  statut_label: string;
+}
+
+export interface PlanReglement {
+  id: number;
+  libelle: string;
+  resolution_id: number | null;
+  ag_date: string | null;
+  date_constat: string;
+  echeance: string;
+  statut: string;
+  rappel_periodicite_mois: number;
+  rappel_destinataires: string;
+  rappel_j30: boolean;
+  rappel_lendemain: boolean;
+  lignes: PlanReglementLigne[];
+  total_du: number;
+  total_verse: number;
+  total_reste: number;
+  cree_le: string | null;
+}
+
+export interface PlanReglementEnsemble {
+  lot_id: number;
+  lot_numero: string;
+  libelle: string;
+  personne_id: number | null;
+  personne_nom: string;
+  personne_email: string;
+  adresse: string;
+  notification_postale: boolean;
+}
+
+export interface PlanReglementRappel {
+  id: number;
+  plan_id: number;
+  ligne_id: number | null;
+  lot_numero: string;
+  personne_nom: string;
+  email: string;
+  type: string;
+  jour: string | null;
+  date_envoi: string;
+  statut: string;
+  reste: number;
+  message: string;
+}
+
+export interface PlanReglementLigneTableau {
+  plan_id: number;
+  plan_libelle: string;
+  plan_statut: string;
+  ligne_id: number;
+  montant_du: number;
+  verse: number;
+  reste: number;
+  echeance: string | null;
+  statut: string;
+  statut_label: string;
+  date_constat: string | null;
+}
+
+export interface PlanReglementTableauBord {
+  role: string;
+  total_restant_du: number | null;
+  nb_en_retard: number | null;
+  prochaine_echeance: string | null;
+  nb_plans_actifs: number | null;
+  mes_lignes: PlanReglementLigneTableau[];
+}
+
+export interface PlanReglementApercu {
+  destinataires: {
+    ligne_id: number; nom: string; email: string; sujet: string; corps: string;
+    reste: number; notification_postale: boolean;
+  }[];
+  sans_email: { ligne_id: number; nom: string }[];
+}
+
+export interface PlanReglementEnvoi {
+  envoyes: number;
+  sans_email: number;
+  deja_envoyes: number;
+  erreurs: string[];
+}

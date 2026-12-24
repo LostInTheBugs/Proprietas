@@ -68,7 +68,7 @@ TABLES = [
     "releve_lignes", "mutations", "mouvements", "ags", "ag_sondages", "ag_sondage_propositions",
     "ag_sondage_disponibilites", "resolutions", "votes", "invitations",
     "ag_reponses", "votes_correspondance", "notifications_pv", "carnet_entretien", "travaux", "relances", "actes_recouvrement", "messages",
-    "mandats",
+    "mandats", "plans_reglement", "plans_reglement_lignes", "plans_reglement_rappels",
 ]
 # Comptes cités dans des colonnes JSON (pas de clé étrangère) : exportés et renumérotés à l'import.
 #   mandats.membres : [{"personne_id", "nom"}] ; resolutions.mandat_personnes : [id].
@@ -105,6 +105,8 @@ PAR_PARENT = {
     "votes_correspondance": ("ag_id", "ags"),
     "notifications_pv": ("ag_id", "ags"),
     "relances": ("lot_id", "lots"),
+    "plans_reglement_lignes": ("plan_id", "plans_reglement"),
+    "plans_reglement_rappels": ("plan_id", "plans_reglement"),
 }
 # Colonnes jamais exportées.
 EXCLUES = {

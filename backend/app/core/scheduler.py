@@ -121,6 +121,10 @@ def _tick_relances() -> None:
         stats = run_relances_auto(db, fabrique=fabrique)
         if stats["copros"] > 0 or stats["envoyes"] > 0:
             log.info("Relances auto : %s", stats)
+        from app.services.plans_reglement import run_rappels_plans
+        stats_plans = run_rappels_plans(db, fabrique=fabrique)
+        if stats_plans["envoyes"] or stats_plans["erreurs"]:
+            log.info("Rappels des plans de règlement : %s", stats_plans)
         stats_ag = run_rappels_ag(db, fabrique=fabrique)
         if stats_ag["ag_rappel"] > 0:
             log.info("Rappels AG : %s", stats_ag)

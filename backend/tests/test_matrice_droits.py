@@ -107,6 +107,7 @@ def objets(db, copro_a, syndic_a):
     from app.models.lot import Lot
     from app.models.mandat import Mandat
     from app.models.mouvement import Mouvement
+    from app.models.plan_reglement import PlanReglement, PlanReglementLigne
     from app.models.mutation import Mutation
     from app.models.notification import NotificationPV
     from app.models.recouvrement import ActeRecouvrement
@@ -150,12 +151,15 @@ def objets(db, copro_a, syndic_a):
         "sondage_id": sondage, "proposition_id": proposition,
         "notif_id": NotificationPV(ag_id=ag.id, user_id=m.id, nom="Membre"),
         "mandat_id": Mandat(copropriete_id=c, role="conseil", debut=date.today(), fin=date.today(), membres=[]),
+        "plan_id": PlanReglement(copropriete_id=c, libelle="Plan de règlement", date_constat=date.today(),
+                                 echeance=date.today() + timedelta(days=30)),
     }
     db.add_all(list(o.values()))
     db.flush()
     db.add_all([AppelLot(appel_id=appel.id, lot_id=lot.id, montant_charges=100, montant_fonds_travaux=0),
                 CleLot(cle_id=cle.id, lot_id=lot.id, tantiemes=100),
-                AgReponse(ag_id=ag.id, personne_id=m.id, reponse="present", repondu_le=datetime.now())])
+                AgReponse(ag_id=ag.id, personne_id=m.id, reponse="present", repondu_le=datetime.now()),
+                PlanReglementLigne(plan_id=o["plan_id"].id, lot_id=lot.id, personne_id=m.id, montant_du=10)])
     db.commit()
     ids = {k: v.id for k, v in o.items()}
     ids.update(user_id=m.id, personne_id=m.id, copro_id=c, jeton="x" * 32)
