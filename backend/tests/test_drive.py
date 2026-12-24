@@ -90,7 +90,7 @@ def test_taille_webdav_bornee_avant_conversion(monkeypatch):
     assert drive._taille_webdav("0") == 0
     assert drive._taille_webdav("9" * 18) == int("9" * 18)
     for mauvaise in ("", None, "abc", "-1", "1.5", "9" * 19, "9" * 5000, " "):
-        assert drive._taille_webdav(mauvaise) is None
+        assert drive._taille_webdav(mauvaise) == 0
     import httpx
     from urllib.parse import urlsplit
     xml = ("<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\"><d:response>"
@@ -99,8 +99,40 @@ def test_taille_webdav_bornee_avant_conversion(monkeypatch):
            "</d:prop></d:propstat></d:response></d:multistatus>").encode()
     monkeypatch.setattr(drive, "TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(207, content=xml)))
     st = drive.StockageWebDAV(URL, "syndic", MDP, DOSSIER)
-    assert st.taille("Factures/a.pdf") is None
-    assert st.lister_arbre() == {"Factures/a.pdf": None}
+    assert st.taille("Factures/a.pdf") == 0
+    assert st.lister_arbre() == {"Factures/a.pdf": 0}
+
+
+def test_taille_webdav_absente_vaut_zero_et_fichier_existe(monkeypatch):
+    import httpx
+    from urllib.parse import urlsplit
+    base = f"{urlsplit(URL).path}/{DOSSIER}"
+
+    def repondre(r):
+        chemin = r.url.path
+        if chemin.endswith("/Factures/sans-taille.pdf"):
+            xml = ("<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\"><d:response>"
+                   f"<d:href>{base}/Factures/sans-taille.pdf</d:href><d:propstat><d:prop>"
+                   "<d:resourcetype/></d:prop></d:propstat></d:response></d:multistatus>")
+            return httpx.Response(207, content=xml.encode())
+        if chemin.endswith("/Factures"):
+            xml = ("<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\"><d:response>"
+                   f"<d:href>{base}/Factures</d:href><d:propstat><d:prop>"
+                   "<d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat>"
+                   "</d:response></d:multistatus>")
+            return httpx.Response(207, content=xml.encode())
+        return httpx.Response(404)
+
+    monkeypatch.setattr(drive, "TRANSPORT", httpx.MockTransport(repondre))
+    st = drive.StockageWebDAV(URL, "syndic", MDP, DOSSIER)
+    # getcontentlength absent : le fichier existe, taille annoncée 0.
+    assert st.existe("Factures/sans-taille.pdf") is True
+    assert st.taille("Factures/sans-taille.pdf") == 0
+    # 404 : None.
+    assert st.taille("Factures/absent.pdf") is None
+    assert st.existe("Factures/absent.pdf") is False
+    # Dossier : None.
+    assert st.taille("Factures") is None
 
 
 # ---------------------------------------------------------------- réglages
