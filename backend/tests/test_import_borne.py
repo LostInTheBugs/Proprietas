@@ -95,6 +95,20 @@ def test_fichiers_trop_gros_une_fois_decompresses(client, db, copro_a, copro_b, 
     assert db.query(Copropriete).count() == avant           # rien n'est créé
 
 
+def test_version_format_invalide_422_sauvegarde_invalide(client, db, copro_a, syndic_a, token_a):
+    for mauvais in ("9" * 5000, "1234567", "abc", 1.5, True, None, [], {}):
+        archive = _archive({"manifest.json": json.dumps({"format": svc.FORMAT, "version_format": mauvais}).encode(),
+                            "donnees.json": b"{}"})
+        r = _import(client, token_a, archive, mot_de_passe="")
+        assert r.status_code == 422, (mauvais, r.text)
+        assert r.json()["detail"].startswith("Sauvegarde invalide"), r.text
+    # Une chaîne de 1 à 6 chiffres reste acceptée (refus suivant : une seule copropriété).
+    archive = _archive({"manifest.json": json.dumps({"format": svc.FORMAT, "version_format": "1"}).encode(),
+                        "donnees.json": b"{}"})
+    r = _import(client, token_a, archive, mot_de_passe="")
+    assert r.status_code == 422 and "exactement une copropriété" in r.json()["detail"], r.text
+
+
 def test_import_normal_sous_la_limite(client, db, copro_a, copro_b, syndic_a, syndic_b, token_a, token_b):
     _copro_complete(client, db, copro_a, token_a)
     r = _import(client, token_b, _export(client, token_a))

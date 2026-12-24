@@ -37,6 +37,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import tempfile
 import uuid
 import zipfile
@@ -344,7 +345,11 @@ def importer(db: Session, contenu: io.BufferedIOBase, importeur, stockage, mot_d
         raise HTTPException(422, "Ce fichier n'est pas une sauvegarde Proprietas (archive .zip attendue).")
     if manifest.get("format") != FORMAT:
         raise HTTPException(422, "Ce fichier n'est pas une sauvegarde de copropriété Proprietas.")
-    if int(manifest.get("version_format", 0)) > VERSION_FORMAT:
+    version_format = manifest.get("version_format", 0)
+    if not (type(version_format) is int or (isinstance(version_format, str)
+                                             and re.fullmatch(r"[0-9]{1,6}", version_format))):
+        raise HTTPException(422, "Sauvegarde invalide : version de format illisible.")
+    if int(version_format) > VERSION_FORMAT:
         raise HTTPException(422, "Sauvegarde produite par une version plus récente de Proprietas : "
                                  "mettez d'abord cette instance à jour.")
     if len(donnees.get("coproprietes") or []) != 1:

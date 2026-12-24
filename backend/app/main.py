@@ -85,11 +85,17 @@ async def _limite_taille_upload(request: Request, call_next):
     le corps n'est ni lu ni mis en tampon. La route recontrôle pendant la copie
     (Content-Length absent ou mensonger)."""
     if request.method == "POST" and request.url.path == "/api/documents":
-        longueur = request.headers.get("content-length", "")
         limite_mo = documents.settings.upload_max_mb      # même source que la route
-        if longueur.isdigit() and int(longueur) > int(limite_mo * 1024 * 1024) + _MARGE_UPLOAD:
-            return JSONResponse(status_code=413,
-                                content={"detail": f"Requête trop volumineuse (maximum {limite_mo:g} Mo)"})
+        if "content-length" in request.headers:
+            longueur = request.headers["content-length"]
+            if not re.fullmatch(r"[0-9]{1,18}", longueur):
+                if longueur.isascii() and longueur.isdigit():
+                    return JSONResponse(status_code=413,
+                                        content={"detail": f"Requête trop volumineuse (maximum {limite_mo:g} Mo)"})
+                return JSONResponse(status_code=400, content={"detail": "En-tête Content-Length invalide."})
+            if int(longueur) > int(limite_mo * 1024 * 1024) + _MARGE_UPLOAD:
+                return JSONResponse(status_code=413,
+                                    content={"detail": f"Requête trop volumineuse (maximum {limite_mo:g} Mo)"})
     return await call_next(request)
 
 

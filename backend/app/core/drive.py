@@ -99,6 +99,17 @@ def verifier_adresse(url: str, reseau_local: bool = True) -> str:
 
 
 # ---------------------------------------------------------------- WebDAV
+def _taille_webdav(valeur: str | None) -> int | None:
+    """Taille annoncée par WebDAV : 1 à 18 chiffres, sinon inconnue (None).
+
+    La longueur est bornée AVANT int() : une chaîne de plus de 4 300 chiffres lève
+    ValueError sous Python 3.11.
+    """
+    if valeur and re.fullmatch(r"[0-9]{1,18}", valeur):
+        return int(valeur)
+    return None
+
+
 class StockageWebDAV:
     """Fichiers sous `url`/`dossier` d'un serveur WebDAV. Les noms sont des chemins relatifs."""
 
@@ -163,9 +174,9 @@ class StockageWebDAV:
         if racine.find(".//{DAV:}collection") is not None:
             return None
         taille = racine.findtext(".//{DAV:}getcontentlength")
-        return int(taille) if taille and taille.isdigit() else 0
+        return _taille_webdav(taille)
 
-    def lister_arbre(self, profondeur: int = 4, maximum: int = 5000) -> dict[str, int]:
+    def lister_arbre(self, profondeur: int = 4, maximum: int = 5000) -> dict[str, int | None]:
         """Tous les fichiers sous le dossier du drive : { chemin relatif: taille }.
 
         Parcours dossier par dossier (PROPFIND Depth: 1, admis partout), `profondeur` niveaux au plus,
@@ -199,7 +210,7 @@ class StockageWebDAV:
                             a_voir.append((chemin.split("/"), niveau + 1))
                         continue
                     taille = reponse.findtext(".//{DAV:}getcontentlength")
-                    fichiers[chemin[len(racine) + 1:]] = int(taille) if taille and taille.isdigit() else 0
+                    fichiers[chemin[len(racine) + 1:]] = _taille_webdav(taille)
                     if len(fichiers) > maximum:
                         raise StockageIndisponible(f"Plus de {maximum} fichiers dans le dossier du drive.")
         return fichiers

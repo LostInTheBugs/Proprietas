@@ -823,7 +823,9 @@ def confirmation(jeton: str, reponse: str = Form(""), mandataire_id: str = Form(
     if personne is None or not presences.reponses_ouvertes(ag):
         return _page("Assemblée générale", "Il n'est plus possible de répondre en ligne : contactez le syndic.")
     try:
-        r = presences.repondre(db, ag, personne, reponse, int(mandataire_id) if mandataire_id.isdigit() else None, "lien")
+        mandataire = (int(mandataire_id) if mandataire_id.isascii() and mandataire_id.isdigit()
+                      and len(mandataire_id) <= 9 else None)
+        r = presences.repondre(db, ag, personne, reponse, mandataire, "lien")
     except HTTPException as e:
         db.rollback()
         return _page("Votre réponse", f"Information sur {_quoi(ag, copro)}.",
