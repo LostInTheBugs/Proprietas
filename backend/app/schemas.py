@@ -528,6 +528,12 @@ class AppelLotOut(BaseModel):
     id: int
     lot_id: int
     lot_numero: str = ""
+    # Ensemble (lot principal + annexes, services/ensembles.py) : lot principal de rattachement
+    # (null si le lot est lui-même le principal ou un lot seul), son numéro, et le nom du
+    # propriétaire de l'ensemble (celui du lot principal).
+    lot_principal_id: Optional[int] = None
+    lot_principal_numero: str = ""
+    proprietaire_nom: str = ""
     montant_charges: float = 0.0
     montant_fonds_travaux: float = 0.0
 
