@@ -18,9 +18,14 @@ from app.routes.relances import _etat_lots
 router = APIRouter(prefix="/api", tags=["consolide"])
 @router.get("/consolide")
 def consolide(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Agrégation de toutes les copropriétés accessibles par le user."""
+    """Agrégation des copropriétés accessibles par le user.
+
+    Pour un copropriétaire, encaissé, impayés, solde et fonds de travaux (sommes de paiements
+    individuels, déductibles) valent null ; budget, dépenses et nombre de lots restent collectifs.
+    """
     liens = (db.query(UserCopro).filter(UserCopro.user_id == user.id)
              .order_by(UserCopro.principale.desc(), UserCopro.id).all())
+    syndic = user.role == "syndic"
     aujourdhui = date.today()
     immeubles = []
     tot_budget = tot_encaisse = tot_depense = tot_impayes = tot_ft_encours = D(0)
@@ -62,12 +67,12 @@ def consolide(db: Session = Depends(get_db), user: User = Depends(get_current_us
             "principale": bool(lien.principale),
             "lots": len(lots),
             "budget": arrondi(budget),
-            "encaisse": arrondi(encaisse),
+            "encaisse": arrondi(encaisse) if syndic else None,
             "depense": arrondi(depense),
-            "solde": arrondi(encaisse - depense),
-            "impayes": arrondi(total_impayes),
-            "nb_lots_retard": len(impayes),
-            "ft_encours": arrondi(ft_encaisse - ft_depense),
+            "solde": arrondi(encaisse - depense) if syndic else None,
+            "impayes": arrondi(total_impayes) if syndic else None,
+            "nb_lots_retard": len(impayes) if syndic else None,
+            "ft_encours": arrondi(ft_encaisse - ft_depense) if syndic else None,
             "relance_auto": bool(copro.relance_auto),
             "prochaine_ag": prochaine_ag.date.isoformat() if prochaine_ag else None,
             "prochaine_ag_heure": prochaine_ag.heure or "" if prochaine_ag else "",
@@ -98,11 +103,11 @@ def consolide(db: Session = Depends(get_db), user: User = Depends(get_current_us
             "immeubles": len(immeubles),
             "lots": tot_lots,
             "budget": arrondi(tot_budget),
-            "encaisse": arrondi(tot_encaisse),
+            "encaisse": arrondi(tot_encaisse) if syndic else None,
             "depense": arrondi(tot_depense),
-            "solde": arrondi(tot_encaisse - tot_depense),
-            "impayes": arrondi(tot_impayes),
-            "ft_encours": arrondi(tot_ft_encours),
+            "solde": arrondi(tot_encaisse - tot_depense) if syndic else None,
+            "impayes": arrondi(tot_impayes) if syndic else None,
+            "ft_encours": arrondi(tot_ft_encours) if syndic else None,
         },
         "ags_prochaines": ags_prochaines,
     }

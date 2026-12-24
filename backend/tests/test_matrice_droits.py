@@ -291,3 +291,197 @@ def test_syndic_d_une_autre_copropriete(client, db, copro_a, syndic_b, token_b, 
     assert _empreinte(db, copro_a.id) == avant, "des données de la copropriété A ont changé"
     # Changer de copropriété vers une copropriété dont on n'est pas membre : refusé.
     assert client.post(f"/api/auth/switch-copro/{copro_a.id}", headers=auth(token_b)).status_code in (403, 404)
+
+
+# ---------------------------------------------------------------- 6. matrice de confidentialité des comptes (tâche 148)
+def _matrice_donnees(db, copro_a, copro_b, syndic_a):
+    """Copro A : Alice (lot A1) et Bertrand Zzz (lot B2) ; copro B : Corinne Yyy (lot C3).
+
+    Montants distinctifs : Alice 111,11 € ; Bertrand 222,22 € ; dépense collective 333,33 €.
+    """
+    from app.models.appel import AppelFonds, AppelLot
+    from app.models.exercice import Exercice
+    from app.models.lot import Lot
+    from app.models.mouvement import Mouvement
+    from app.models.relance import Relance
+
+    alice = _make_membre(db, "alice.a@test.fr", copro_a)
+    alice.prenom, alice.nom = "Alice", "Aaa"
+    bertrand = _make_membre(db, "bertrand.z@test.fr", copro_a)
+    bertrand.prenom, bertrand.nom = "Bertrand", "Zzz"
+    corinne = _make_membre(db, "corinne.y@test.fr", copro_b)
+    corinne.prenom, corinne.nom = "Corinne", "Yyy"
+    db.commit()
+    lot_a = Lot(copropriete_id=copro_a.id, numero="A1", tantiemes=400, proprietaire_id=alice.id)
+    lot_b = Lot(copropriete_id=copro_a.id, numero="B2", tantiemes=600, proprietaire_id=bertrand.id)
+    lot_c = Lot(copropriete_id=copro_b.id, numero="C3", tantiemes=1000, proprietaire_id=corinne.id)
+    ex_a = Exercice(copropriete_id=copro_a.id, annee=2026)
+    ex_b = Exercice(copropriete_id=copro_b.id, annee=2026)
+    db.add_all([lot_a, lot_b, lot_c, ex_a, ex_b])
+    db.flush()
+    appel = AppelFonds(exercice_id=ex_a.id, libelle="Appel T1", date_emission=date(2026, 1, 15),
+                       date_echeance=date(2026, 2, 15), montant_total=550.55,
+                       inclut_fonds_travaux=True, fonds_travaux_montant=50.0)
+    appel_b = AppelFonds(exercice_id=ex_b.id, libelle="Appel copro B", date_emission=date(2026, 1, 15),
+                         date_echeance=date(2026, 2, 15), montant_total=999.99)
+    db.add_all([appel, appel_b])
+    db.flush()
+    db.add_all([
+        AppelLot(appel_id=appel.id, lot_id=lot_a.id, montant_charges=200.11, montant_fonds_travaux=20.0),
+        AppelLot(appel_id=appel.id, lot_id=lot_b.id, montant_charges=300.44, montant_fonds_travaux=30.0),
+        AppelLot(appel_id=appel_b.id, lot_id=lot_c.id, montant_charges=999.99, montant_fonds_travaux=0),
+        Mouvement(copropriete_id=copro_a.id, exercice_id=ex_a.id, date=date(2026, 3, 2),
+                  libelle="Virement Alice", type="encaissement", categorie="charges",
+                  montant=111.11, lot_id=lot_a.id),
+        Mouvement(copropriete_id=copro_a.id, exercice_id=ex_a.id, date=date(2026, 3, 3),
+                  libelle="Virement Bertrand", type="encaissement", categorie="charges",
+                  montant=222.22, lot_id=lot_b.id),
+        Mouvement(copropriete_id=copro_a.id, exercice_id=ex_a.id, date=date(2026, 3, 4),
+                  libelle="Facture EDF", type="depense", categorie="energie", montant=333.33),
+        Mouvement(copropriete_id=copro_a.id, exercice_id=ex_a.id, date=date(2026, 3, 5),
+                  libelle="Encaissement global", type="encaissement", categorie="charges", montant=444.44),
+        Mouvement(copropriete_id=copro_b.id, exercice_id=ex_b.id, date=date(2026, 3, 6),
+                  libelle="Virement Corinne", type="encaissement", categorie="charges",
+                  montant=555.55, lot_id=lot_c.id),
+        Relance(lot_id=lot_b.id, personne_id=bertrand.id, date_envoi=datetime.now(),
+                statut="envoye", montant_du=222.22, message="Rappel"),
+    ])
+    db.commit()
+    return {"alice": alice, "bertrand": bertrand, "lot_a": lot_a, "lot_b": lot_b, "lot_c": lot_c,
+            "ex_a": ex_a, "ex_b": ex_b, "token_alice": create_access_token(alice.id, copro_a.id)}
+
+
+def _pdf_texte(contenu: bytes) -> str:
+    from io import BytesIO
+    from pypdf import PdfReader
+    lecteur = PdfReader(BytesIO(contenu))
+    return " ".join(" ".join((p.extract_text() or "") for p in lecteur.pages).split())
+
+
+@pytest.mark.parametrize("route,marqueur", [
+    ("/api/relances", "Zzz"),
+    ("/api/relances/historique", "Zzz"),
+    ("/api/export/compte-gestion", "B2"),
+    ("/api/export/registre", "Zzz"),
+    ("/api/export/rapport-annuel/{exercice_id}", "Zzz"),
+    ("/api/export/compte-gestion/{exercice_id}", "Zzz"),
+])
+def test_matrice_148_routes_syndic_seul(client, db, copro_a, copro_b, syndic_a, token_a, route, marqueur):
+    """S : le copropriétaire reçoit 403 ; le syndic garde tout (données de B présentes)."""
+    d = _matrice_donnees(db, copro_a, copro_b, syndic_a)
+    url = route.replace("{exercice_id}", str(d["ex_a"].id))
+    assert client.get(url, headers=auth(d["token_alice"])).status_code == 403
+    r = client.get(url, headers=auth(token_a))
+    assert r.status_code == 200, (route, r.text[:300])
+    if r.headers.get("content-type", "").startswith("application/pdf"):
+        texte = _pdf_texte(r.content)
+        assert "Zzz" in texte and "B2" in texte, route
+    else:
+        assert marqueur in r.text, route
+
+
+def test_matrice_148_lots_et_soldes(client, db, copro_a, copro_b, syndic_a, token_a):
+    d = _matrice_donnees(db, copro_a, copro_b, syndic_a)
+    for url in ("/api/lots", "/api/lots/soldes"):
+        r = client.get(url, headers=auth(token_a))
+        assert r.status_code == 200
+        assert len(r.json()) == 2 and "Zzz" in r.text
+        r = client.get(url, headers=auth(d["token_alice"]))
+        assert r.status_code == 200
+        donnees = r.json()
+        lots = [x["lot"]["id"] if "lot" in x else x["id"] for x in donnees]
+        assert lots == [d["lot_a"].id], url
+        assert "Zzz" not in r.text and "B2" not in r.text and "300.44" not in r.text
+        assert str(d["lot_b"].id) != str(d["lot_a"].id)
+        assert [x for x in donnees if (x.get("lot", x)).get("numero") == "B2"] == []
+
+
+def test_matrice_148_appels(client, db, copro_a, copro_b, syndic_a, token_a):
+    d = _matrice_donnees(db, copro_a, copro_b, syndic_a)
+    url = f"/api/exercices/{d['ex_a'].id}/appels"
+    syndic = client.get(url, headers=auth(token_a)).json()
+    assert len(syndic) == 1 and len(syndic[0]["parts"]) == 2
+    assert syndic[0]["montant_total"] == 550.55 and syndic[0]["fonds_travaux_montant"] == 50.0
+    r = client.get(url, headers=auth(d["token_alice"]))
+    assert r.status_code == 200
+    appels = r.json()
+    assert len(appels) == 1
+    a = appels[0]
+    assert [p["lot_id"] for p in a["parts"]] == [d["lot_a"].id]
+    assert a["parts"][0]["lot_numero"] == "A1"
+    assert a["montant_total"] is None and a["fonds_travaux_montant"] is None
+    assert a["paye"] is False and a["nb_mouvements"] == 0
+    assert "Zzz" not in r.text and "B2" not in r.text
+    for montant in ("550.55", "300.44", "30.0", "222.22"):
+        assert montant not in r.text, montant
+
+
+def test_matrice_148_mouvements(client, db, copro_a, copro_b, syndic_a, token_a):
+    d = _matrice_donnees(db, copro_a, copro_b, syndic_a)
+    url = f"/api/exercices/{d['ex_a'].id}/mouvements"
+    assert len(client.get(url, headers=auth(token_a)).json()) == 4
+    r = client.get(url, headers=auth(d["token_alice"]))
+    assert r.status_code == 200
+    libelles = sorted(m["libelle"] for m in r.json())
+    assert libelles == ["Facture EDF", "Virement Alice"], r.text
+    assert all(m["lot_id"] in (None, d["lot_a"].id) for m in r.json())
+    for marqueur in ("Zzz", "B2", "Virement Bertrand", "222.22", "444.44", "555.55"):
+        assert marqueur not in r.text, marqueur
+    # Le graphique du tableau de bord retrouve au moins les deux types de mouvement.
+    types = {m["type"] for m in r.json()}
+    assert types == {"encaissement", "depense"}
+
+
+def test_matrice_148_quittances(client, db, copro_a, copro_b, syndic_a, token_a):
+    d = _matrice_donnees(db, copro_a, copro_b, syndic_a)
+    url = f"/api/export/quittances/{d['ex_a'].id}"
+    r = client.get(url, headers=auth(token_a))
+    assert r.status_code == 200
+    texte = _pdf_texte(r.content)
+    assert "A1" in texte and "B2" in texte and "Zzz" in texte
+    # Sans lot_id : seulement ses quittances.
+    r = client.get(url, headers=auth(d["token_alice"]))
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/pdf")
+    texte = _pdf_texte(r.content)
+    assert "A1" in texte and "Alice Aaa" in texte
+    for marqueur in ("B2", "Zzz", "300,44", "222,22"):
+        assert marqueur not in texte, marqueur
+    # Son propre lot : accordé.
+    r = client.get(url + f"?lot_id={d['lot_a'].id}", headers=auth(d["token_alice"]))
+    assert r.status_code == 200 and "A1" in _pdf_texte(r.content)
+    # Lot d'un autre, ou d'une autre copropriété : 404.
+    r = client.get(url + f"?lot_id={d['lot_b'].id}", headers=auth(d["token_alice"]))
+    assert r.status_code == 404 and r.json()["detail"] == "Lot introuvable"
+    r = client.get(url + f"?lot_id={d['lot_c'].id}", headers=auth(d["token_alice"]))
+    assert r.status_code == 404 and r.json()["detail"] == "Lot introuvable"
+
+
+def test_matrice_148_consolide(client, db, copro_a, copro_b, syndic_a, token_a):
+    d = _matrice_donnees(db, copro_a, copro_b, syndic_a)
+    s = client.get("/api/consolide", headers=auth(token_a)).json()
+    imm_s = next(i for i in s["immeubles"] if i["id"] == copro_a.id)
+    assert imm_s["encaisse"] is not None and imm_s["impayes"] is not None
+    assert s["totaux"]["encaisse"] is not None and s["totaux"]["impayes"] is not None
+    r = client.get("/api/consolide", headers=auth(d["token_alice"]))
+    assert r.status_code == 200
+    a = r.json()
+    imm = next(i for i in a["immeubles"] if i["id"] == copro_a.id)
+    for champ in ("encaisse", "solde", "impayes", "nb_lots_retard", "ft_encours"):
+        assert imm[champ] is None, champ
+    for champ in ("encaisse", "solde", "impayes", "ft_encours"):
+        assert a["totaux"][champ] is None, champ
+    assert imm["budget"] == 0.0 and imm["depense"] == 333.33
+    texte = json.dumps(a)
+    for marqueur in ("111.11", "222.22", "444.44", "Zzz", "Yyy", "C3"):
+        assert marqueur not in texte, marqueur
+    assert all(i["id"] == copro_a.id for i in a["immeubles"])
+
+
+def test_matrice_148_annexes_comptables_collectives(client, db, copro_a, copro_b, syndic_a):
+    """PDF agrégé (aucun détail par lot ni nom) : reste accessible au copropriétaire."""
+    d = _matrice_donnees(db, copro_a, copro_b, syndic_a)
+    r = client.get(f"/api/export/annexes-comptables/{d['ex_a'].id}", headers=auth(d["token_alice"]))
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/pdf")
+    texte = _pdf_texte(r.content)
+    for marqueur in ("Zzz", "B2", "Yyy"):
+        assert marqueur not in texte, marqueur
