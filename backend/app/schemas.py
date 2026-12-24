@@ -507,6 +507,22 @@ class AppelIn(BaseModel):
     nature: Literal["provisions", "travaux"] = "provisions"
 
 
+class AppelPartModifIn(BaseModel):
+    lot_id: int
+    montant_charges: Montant = Decimal("0.00")
+    montant_fonds_travaux: Montant = Decimal("0.00")
+
+
+class AppelModifIn(BaseModel):
+    libelle: str
+    date_emission: date
+    date_echeance: Optional[date] = None
+    montant_total: Montant
+    # Ajustement manuel : répartition complète par lot ; la somme des parts doit égaler le total
+    # et celle du fonds de travaux la part proportionnelle attendue.
+    parts: Optional[List[AppelPartModifIn]] = None
+
+
 class AppelLotOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -528,6 +544,8 @@ class AppelOut(BaseModel):
     fonds_travaux_montant: float = 0.0
     cle_id: Optional[int] = None
     nature: str = "provisions"
+    paye: bool = False
+    nb_mouvements: int = 0
     parts: List[AppelLotOut] = []
 
 

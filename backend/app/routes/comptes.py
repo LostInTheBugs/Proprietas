@@ -20,7 +20,7 @@ from app.schemas import (
     AvancePersonneOut, FactureAPayerOut, PayerIn,
     MouvementsGroupeIn,
     ExerciceIn, ExerciceOut, BudgetLineIn, BudgetLineOut, GenerationAppelsIn,
-    AppelIn, AppelOut, AppelLotOut, ChargesRecuperablesOut, ComptesParAnneeOut, MouvementIn, MouvementOut, RecapOut, EtatDateLot,
+    AppelIn, AppelModifIn, AppelOut, AppelLotOut, ChargesRecuperablesOut, ComptesParAnneeOut, MouvementIn, MouvementOut, RecapOut, EtatDateLot,
     RegularisationIn, RegularisationOut, ReclasserIn, EnsembleSolde,
 )
 from app.core import audit
@@ -178,29 +178,42 @@ def delete_budget_line(line_id: int, db: Session = Depends(get_db), user: User =
 
 
 # ---------- Appels de fonds ----------
+def _etat_mouvements(db: Session, appel_id: int) -> tuple[int, int]:
+    """(nombre d'encaissements imputés, nombre total de mouvements rattachés) à l'appel."""
+    q = db.query(Mouvement).filter(Mouvement.appel_id == appel_id)
+    return q.filter(Mouvement.type == "encaissement").count(), q.count()
+
+
+def _eur(v) -> str:
+    return f"{D(v or 0):.2f}".replace(".", ",")
+
+
+def _resume_appel(appel: AppelFonds, parts=None) -> str:
+    """Résumé lisible d'un appel (avant/après au journal d'audit)."""
+    echeance = f"{appel.date_echeance:%d/%m/%Y}" if appel.date_echeance else "—"
+    morceaux = [
+        f"« {appel.libelle} », émis le {appel.date_emission:%d/%m/%Y}, échéance {echeance}",
+        f"total {_eur(appel.montant_total)} €, fonds de travaux {_eur(appel.fonds_travaux_montant)} €",
+    ]
+    src = appel.parts if parts is None else parts
+    details = []
+    for p in src:
+        if isinstance(p, dict):
+            lot_id, mc, mf = p["lot_id"], p["montant_charges"], p["montant_fonds_travaux"]
+        else:
+            lot_id, mc, mf = p.lot_id, p.montant_charges, p.montant_fonds_travaux
+        details.append(f"lot #{lot_id} : {_eur(mc)} + {_eur(mf)} FT")
+    if details:
+        morceaux.append("parts : " + ", ".join(details))
+    return " ; ".join(morceaux)
+
+
 @router.get("/exercices/{exercice_id}/appels", response_model=list[AppelOut])
 def list_appels(exercice_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     copro = get_or_create_copro(db, user)
     ex = get_exercice(db, exercice_id, copro)
     appels = db.query(AppelFonds).filter(AppelFonds.exercice_id == ex.id).order_by(AppelFonds.date_emission).all()
-    out = []
-    for a in appels:
-        parts = []
-        for p in a.parts:
-            lot = db.query(Lot).filter(Lot.id == p.lot_id).first()
-            parts.append(AppelLotOut(
-                id=p.id, lot_id=p.lot_id,
-                lot_numero=lot.numero if lot else f"#{p.lot_id}",
-                montant_charges=p.montant_charges,
-                montant_fonds_travaux=p.montant_fonds_travaux,
-            ))
-        out.append(AppelOut(
-            id=a.id, exercice_id=a.exercice_id, libelle=a.libelle,
-            date_emission=a.date_emission, date_echeance=a.date_echeance,
-            montant_total=a.montant_total, inclut_fonds_travaux=a.inclut_fonds_travaux,
-            fonds_travaux_montant=a.fonds_travaux_montant, cle_id=a.cle_id, nature=a.nature or "provisions", parts=parts,
-        ))
-    return out
+    return [_appel_out(db, a) for a in appels]
 
 
 @router.post("/exercices/{exercice_id}/appels", response_model=AppelOut)
@@ -276,11 +289,13 @@ def _appel_out(db: Session, a: AppelFonds) -> AppelOut:
             montant_charges=p.montant_charges,
             montant_fonds_travaux=p.montant_fonds_travaux,
         ))
+    paye, nb_mouvements = _etat_mouvements(db, a.id)
     return AppelOut(
         id=a.id, exercice_id=a.exercice_id, libelle=a.libelle,
         date_emission=a.date_emission, date_echeance=a.date_echeance,
         montant_total=a.montant_total, inclut_fonds_travaux=a.inclut_fonds_travaux,
-        fonds_travaux_montant=a.fonds_travaux_montant, cle_id=a.cle_id, nature=a.nature or "provisions", parts=parts,
+        fonds_travaux_montant=a.fonds_travaux_montant, cle_id=a.cle_id, nature=a.nature or "provisions",
+        paye=paye, nb_mouvements=nb_mouvements, parts=parts,
     )
 
 
@@ -299,15 +314,194 @@ def generer_appels_provisions(exercice_id: int, data: GenerationAppelsIn, reques
 
 
 @router.delete("/appels/{appel_id}")
-def delete_appel(appel_id: int, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+def delete_appel(appel_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     copro = get_or_create_copro(db, user)
     appel = get_owned_via(db, AppelFonds, Exercice, appel_id, copro, "exercice_id", label="Appel")
+    ex = db.get(Exercice, appel.exercice_id)
     if appel.reprise_etat_id is not None:
         raise HTTPException(422, "Appel de reprise de l'historique : il se gère depuis l'écran Historique.")
+    if appel.regularisation_de_id is not None:
+        raise HTTPException(422, "Appel de régularisation des charges : il est recalculé depuis l'écran de "
+                                 "régularisation et ne peut pas être supprimé ici.")
+    encaissements, mouvements = _etat_mouvements(db, appel.id)
+    if encaissements:
+        raise HTTPException(422, f"Impossible de supprimer l'appel « {appel.libelle} » : {encaissements} "
+                                 "encaissement(s) y sont déjà imputés (appel payé).")
+    if mouvements:
+        raise HTTPException(422, f"Impossible de supprimer l'appel « {appel.libelle} » : {mouvements} mouvement(s) "
+                                 "y sont rattachés. Supprimez-les ou détachez-les d'abord.")
+    if ex is not None and (ex.cloture or ex.comptes_approuves_le is not None):
+        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
+        raise HTTPException(422, f"Impossible de supprimer un appel de l'exercice {ex.annee} : l'exercice est {etat}.")
+    detail = (f"Exercice {ex.annee if ex else '?'} — « {appel.libelle} », total {_eur(appel.montant_total)} €, "
+              f"{len(appel.parts)} part(s)")
     db.delete(appel)
+    audit.enregistrer(db, "appel_supprime", user=user, copro_id=copro.id, request=request, detail=detail)
     db.commit()
     return {"ok": True}
 
+
+def _controler_appel_modifiable(db: Session, appel: AppelFonds, ex: Exercice) -> None:
+    if appel.reprise_etat_id is not None:
+        raise HTTPException(422, "Appel de reprise de l'historique : il se gère depuis l'écran Historique.")
+    if appel.regularisation_de_id is not None:
+        raise HTTPException(422, "Appel de régularisation des charges : il est recalculé depuis l'écran de "
+                                 "régularisation, pas modifié ici.")
+    if ex.cloture or ex.comptes_approuves_le is not None:
+        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
+        raise HTTPException(422, f"Impossible de modifier un appel de l'exercice {ex.annee} : l'exercice est {etat}.")
+    encaissements, _ = _etat_mouvements(db, appel.id)
+    if encaissements:
+        raise HTTPException(422, f"Impossible de modifier l'appel « {appel.libelle} » : {encaissements} "
+                                 "encaissement(s) y sont déjà imputés.")
+
+
+@router.put("/appels/{appel_id}", response_model=AppelOut)
+def update_appel(appel_id: int, data: AppelModifIn, request: Request, db: Session = Depends(get_db),
+                 user: User = Depends(require_syndic)):
+    """Modification d'un appel (libellé, dates, montant) tant qu'aucun paiement n'y est imputé et que
+    l'exercice n'est ni clôturé ni approuvé ; nouvelle répartition selon la règle de la création."""
+    copro = get_or_create_copro(db, user)
+    appel = get_owned_via(db, AppelFonds, Exercice, appel_id, copro, "exercice_id", label="Appel")
+    ex = db.get(Exercice, appel.exercice_id)
+    _controler_appel_modifiable(db, appel, ex)
+    if data.montant_total is None or data.montant_total <= 0:
+        raise HTTPException(422, "Le montant d'un appel de fonds doit être positif (un trop-perçu se rend par la "
+                                 "régularisation des charges).")
+    libelle = (data.libelle or "").strip()
+    if not libelle:
+        raise HTTPException(422, "Le libellé de l'appel est obligatoire.")
+    new_total = arrondi(data.montant_total)
+    old_total = D(appel.montant_total or 0)
+    old_ft = D(appel.fonds_travaux_montant or 0)
+    new_ft = arrondi(old_ft * new_total / old_total) if old_total > 0 else old_ft
+    lots = db.query(Lot).filter(Lot.copropriete_id == copro.id).order_by(Lot.id).all()
+    if data.parts is None:
+        charges = (cles.repartir(db, copro.id, new_total, appel.cle_id)
+                   if appel.cle_id is not None or appel.nature == "travaux"
+                   else cles.repartir_selon_budget(db, copro.id, ex.id, new_total))
+        fonds = ({p["lot"].id: p["montant_charges"]
+                  for p in repartir_par_tantiemes(new_ft, lots)} if new_ft > 0 else {})
+        parts = []
+        for lot in lots:
+            mc, mf = charges.get(lot.id, D(0)), fonds.get(lot.id, D(0))
+            if mc or mf:
+                parts.append({"lot_id": lot.id, "montant_charges": mc, "montant_fonds_travaux": mf})
+    else:
+        lot_ids = {l.id for l in lots}
+        vus = set()
+        parts = []
+        for p in data.parts:
+            if p.lot_id not in lot_ids:
+                raise HTTPException(422, "Un lot de la répartition n'appartient pas à la copropriété.")
+            if p.lot_id in vus:
+                raise HTTPException(422, "Un lot apparaît deux fois dans la répartition.")
+            if p.montant_charges < 0 or p.montant_fonds_travaux < 0:
+                raise HTTPException(422, "Une part ne peut pas être négative.")
+            vus.add(p.lot_id)
+            parts.append({"lot_id": p.lot_id, "montant_charges": arrondi(p.montant_charges),
+                          "montant_fonds_travaux": arrondi(p.montant_fonds_travaux)})
+        total_charges = arrondi(somme(D(p["montant_charges"]) for p in parts))
+        if total_charges != new_total:
+            raise HTTPException(422, f"La somme des parts ({_eur(total_charges)} €) doit être égale au montant total "
+                                     f"de l'appel ({_eur(new_total)} €).")
+        total_ft = arrondi(somme(D(p["montant_fonds_travaux"]) for p in parts))
+        if total_ft != new_ft:
+            raise HTTPException(422, f"La somme des parts du fonds de travaux ({_eur(total_ft)} €) doit être égale "
+                                     f"à {_eur(new_ft)} € (part proportionnelle du fonds de travaux).")
+        parts = [p for p in parts if p["montant_charges"] or p["montant_fonds_travaux"]]
+    avant = _resume_appel(appel)
+    appel.libelle = libelle
+    appel.date_emission = data.date_emission
+    appel.date_echeance = data.date_echeance
+    appel.montant_total = new_total
+    appel.fonds_travaux_montant = new_ft
+    appel.inclut_fonds_travaux = new_ft > 0
+    for p in list(appel.parts):
+        db.delete(p)
+    db.flush()
+    for p in parts:
+        db.add(AppelLot(appel_id=appel.id, lot_id=p["lot_id"], montant_charges=p["montant_charges"],
+                        montant_fonds_travaux=p["montant_fonds_travaux"]))
+    db.flush()
+    db.expire(appel, ["parts"])
+    apres = _resume_appel(appel, parts=parts)
+    audit.enregistrer(db, "appel_modifie", user=user, copro_id=copro.id, request=request,
+                      detail=f"Exercice {ex.annee} — avant : {avant} → après : {apres}")
+    db.commit()
+    db.refresh(appel)
+    return _appel_out(db, appel)
+
+
+def _controler_regeneration(db: Session, ex: Exercice) -> list[AppelFonds]:
+    if ex.cloture or ex.comptes_approuves_le is not None:
+        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
+        raise HTTPException(422, f"Impossible de régénérer les appels de l'exercice {ex.annee} : l'exercice est {etat}.")
+    appels = db.query(AppelFonds).filter(AppelFonds.exercice_id == ex.id).order_by(AppelFonds.id).all()
+    autres = [a for a in appels if a.reprise_etat_id is not None or a.regularisation_de_id is not None
+              or (a.nature or "provisions") != "provisions" or a.cle_id is not None]
+    if autres:
+        raise HTTPException(422, "La régénération ne s'applique qu'aux appels de provisions générés depuis le budget : "
+                                 f"{len(autres)} appel(s) de l'exercice ne peuvent pas être recréés (travaux, clé de "
+                                 "répartition, reprise ou régularisation).")
+    ids = [a.id for a in appels]
+    if ids:
+        q = db.query(Mouvement).filter(Mouvement.appel_id.in_(ids))
+        encaissements = q.filter(Mouvement.type == "encaissement").count()
+        if encaissements:
+            raise HTTPException(422, f"Impossible de régénérer les appels de l'exercice {ex.annee} : "
+                                     f"{encaissements} encaissement(s) y sont déjà imputés (au moins un appel est payé).")
+        mouvements = q.count()
+        if mouvements:
+            raise HTTPException(422, f"Impossible de régénérer les appels de l'exercice {ex.annee} : "
+                                     f"{mouvements} mouvement(s) y sont rattachés.")
+    return appels
+
+
+@router.get("/exercices/{exercice_id}/appels/regeneration/apercu")
+def apercu_regeneration_appels(exercice_id: int, nb_appels: int = 4, db: Session = Depends(get_db),
+                               user: User = Depends(require_syndic)):
+    """Aperçu des montants que la régénération créerait, sans rien modifier."""
+    copro = get_or_create_copro(db, user)
+    ex = get_exercice(db, exercice_id, copro)
+    _controler_regeneration(db, ex)
+    specs = appels_provisions.previsualiser(db, copro, ex, nb_appels)
+    return {
+        "appels": [{"libelle": s["libelle"], "date_emission": s["date_emission"],
+                    "date_echeance": s["date_echeance"], "montant_total": float(s["montant_total"]),
+                    "inclut_fonds_travaux": s["inclut_fonds_travaux"],
+                    "fonds_travaux_montant": float(s["fonds_travaux_montant"])} for s in specs],
+        "total": float(arrondi(somme(s["montant_total"] for s in specs))),
+        "fonds_travaux_total": float(arrondi(somme(s["fonds_travaux_montant"] for s in specs))),
+    }
+
+
+@router.post("/exercices/{exercice_id}/appels/regenerer", response_model=list[AppelOut])
+def regenerer_appels_provisions(exercice_id: int, data: GenerationAppelsIn, request: Request,
+                                db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+    """Supprime les appels de provisions de l'exercice et les recrée depuis le budget voté."""
+    copro = get_or_create_copro(db, user)
+    ex = get_exercice(db, exercice_id, copro)
+    existants = _controler_regeneration(db, ex)
+    # Préparer AVANT de supprimer : un budget absent ou un nombre invalide n'efface rien.
+    specs = appels_provisions.preparer(db, copro, ex, data.nb_appels, verifier_existants=False)
+    supprimes = [(a.libelle, D(a.montant_total or 0)) for a in existants]
+    for a in existants:
+        db.delete(a)
+    db.flush()
+    appels = appels_provisions.ecrire(db, specs)
+    for libelle, montant in supprimes:
+        audit.enregistrer(db, "appel_supprime", user=user, copro_id=copro.id, request=request,
+                          detail=f"Exercice {ex.annee} — « {libelle} », total {_eur(montant)} € "
+                                 "(régénération des appels)")
+    audit.enregistrer(db, "appels_provisions_regeneres", user=user, copro_id=copro.id, request=request,
+                      detail=f"Exercice {ex.annee} — {len(appels)} appel(s) de provisions recréés "
+                             f"(remplace {len(supprimes)} appel(s)), fonds de travaux "
+                             f"{_eur(somme(a.fonds_travaux_montant for a in appels))} €")
+    db.commit()
+    for a in appels:
+        db.refresh(a)
+    return [_appel_out(db, a) for a in appels]
 
 # ---------- Mouvements ----------
 # ---------- Régularisation des charges (loi art. 14-1 ; décret art. 6-2, 3°) ----------
