@@ -5,6 +5,7 @@ import { useUser } from "../auth";
 import type {
   PlanReglement,
   PlanReglementApercu,
+  PlanReglementArrieres,
   PlanReglementEnsemble,
   PlanReglementEnvoi,
   PlanReglementRappel,
@@ -77,6 +78,8 @@ export default function SommesDues() {
   const [rappels, setRappels] = useState<PlanReglementRappel[]>([]);
   const [apercu, setApercu] = useState<PlanReglementApercu | null>(null);
   const [apercuLigne, setApercuLigne] = useState<number | null>(null);
+  const [arrieresApercu, setArrieresApercu] = useState<PlanReglementArrieres | null>(null);
+  const [dateArrieres, setDateArrieres] = useState(aujourdHui());
 
   const plan = plans.find((p) => p.id === selectionId) ?? null;
 
@@ -262,6 +265,75 @@ export default function SommesDues() {
     }
   }
 
+  async function chargerApercuArrieres(dateEmission: string) {
+    if (!plan) return;
+    setBusy(true);
+    setError("");
+    try {
+      const a = await api.get<PlanReglementArrieres>(
+        `/plans-reglement/${plan.id}/arrieres/apercu?date_emission=${dateEmission}`);
+      setArrieresApercu(a);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+      setArrieresApercu(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function ouvrirArrieres() {
+    setMessage("");
+    await chargerApercuArrieres(dateArrieres);
+  }
+
+  async function changerDateArrieres(dateEmission: string) {
+    setDateArrieres(dateEmission);
+    if (dateEmission) await chargerApercuArrieres(dateEmission);
+  }
+
+  async function appelerArrieres() {
+    if (!plan) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api.post<PlanReglementArrieres>(`/plans-reglement/${plan.id}/arrieres/appeler`, {
+        date_emission: dateArrieres,
+      });
+      setArrieresApercu(null);
+      setMessage(
+        res.appels_crees > 0
+          ? `${res.appels_crees} appel(s) d'arriérés créé(s) dans l'exercice ${res.exercice_annee}`
+          : "Aucun nouvel appel d'arriérés créé."
+      );
+      await load();
+      await loadRappels(plan.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function celluleAppel(l: PlanReglement["lignes"][number]) {
+    if (l.appel_id) {
+      return (
+        <a href={l.appel_exercice_id ? `/comptes?exercice=${l.appel_exercice_id}` : "/comptes"}
+           className="font-medium text-indigo-600 hover:underline" data-appel={l.appel_id}>
+          Appel #{l.appel_id}{l.appel_exercice_annee ? ` (${l.appel_exercice_annee})` : ""}
+        </a>
+      );
+    }
+    if (l.montant_du < 0) return <span className="text-slate-400">—</span>;
+    return (
+      <span className="text-slate-500" data-appel="non-appele">
+        Non appelé
+        {l.montant_du > 0 && (
+          <span className="block text-amber-700">non encore appelé : versements estimés</span>
+        )}
+      </span>
+    );
+  }
+
   // ----- copropriétaire : ses lignes uniquement (le serveur les filtre déjà)
   if (!isSyndic) {
     const mesLignes = plans.flatMap((p) => p.lignes.map((l) => ({ plan: p, l })));
@@ -284,6 +356,7 @@ export default function SommesDues() {
                     <th className="px-3 py-2 text-right font-medium">Versé</th>
                     <th className="px-3 py-2 text-right font-medium">Reste</th>
                     <th className="px-3 py-2 font-medium">Échéance</th>
+                    <th className="px-3 py-2 font-medium">Appel</th>
                     <th className="px-3 py-2 font-medium">Statut</th>
                   </tr>
                 </thead>
@@ -301,6 +374,7 @@ export default function SommesDues() {
                         <span className={l.reste > 0.005 ? "text-red-600" : "text-emerald-700"}>{fmtEUR(l.reste)}</span>
                       </td>
                       <td className="px-3 py-2 text-slate-600">{l.echeance ? fmtDate(l.echeance) : "—"}</td>
+                      <td className="px-3 py-2 text-xs">{celluleAppel(l)}</td>
                       <td className="px-3 py-2">
                         <Badge color={STATUT_COULEUR[l.statut] ?? "slate"}>{l.statut_label}</Badge>
                       </td>
@@ -467,6 +541,11 @@ export default function SommesDues() {
           action={
             <div className="flex flex-wrap items-center gap-2">
               {plan.statut === "actif" && (
+                <Button variant="secondary" disabled={busy} onClick={ouvrirArrieres} data-bouton="appeler-arrieres">
+                  Appeler les arriérés
+                </Button>
+              )}
+              {plan.statut === "actif" && (
                 <Button variant="secondary" disabled={busy} onClick={() => ouvrirApercu(null)} data-bouton="apercu-rappel">
                   Aperçu du rappel
                 </Button>
@@ -507,6 +586,7 @@ export default function SommesDues() {
                   <th className="px-2 py-2 text-right font-medium">Reste</th>
                   <th className="px-2 py-2 font-medium">Échéance</th>
                   <th className="px-2 py-2 font-medium">Statut</th>
+                  <th className="px-2 py-2 font-medium">Appel</th>
                   <th className="px-2 py-2 font-medium">Rappel</th>
                   <th className="px-2 py-2" />
                 </tr>
@@ -541,6 +621,7 @@ export default function SommesDues() {
                       <td className="px-2 py-2">
                         <Badge color={STATUT_COULEUR[l.statut] ?? "slate"}>{l.statut_label}</Badge>
                       </td>
+                      <td className="px-2 py-2 text-xs">{celluleAppel(l)}</td>
                       <td className="px-2 py-2">
                         <input type="checkbox" checked={edit?.rappel_actif ?? true} title="Destinataire d'un rappel"
                                onChange={(e) => setEdits(edits.map((x) => x.id === l.id ? { ...x, rappel_actif: e.target.checked } : x))} />
@@ -594,6 +675,64 @@ export default function SommesDues() {
           )}
         </Card>
       )}
+
+      <Modal open={arrieresApercu !== null} title="Appeler les arriérés constatés en AG"
+             onClose={() => setArrieresApercu(null)} wide>
+        {arrieresApercu && (
+          <div className="space-y-4 text-sm">
+            <div className="flex flex-wrap items-end gap-3">
+              <Input label="Date d'émission" type="date" value={dateArrieres}
+                     onChange={(e) => changerDateArrieres(e.target.value)}
+                     data-champ="date-emission-arrieres" className="w-44" />
+              <p className="pb-2 text-xs text-slate-500">
+                Exercice <b>{arrieresApercu.exercice_annee}</b> · un seul appel par copropriétaire débiteur,
+                à l'échéance du plan ({plan ? fmtDate(plan.echeance) : "—"}), sans cotisation au fonds de travaux.
+                Les lignes déjà appelées ou en crédit ne créent rien.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm" data-table="apercu-arrieres">
+                <thead>
+                  <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
+                    <th className="px-2 py-2 font-medium">Propriétaire</th>
+                    <th className="px-2 py-2 font-medium">Lot</th>
+                    <th className="px-2 py-2 text-right font-medium">Montant</th>
+                    <th className="px-2 py-2 font-medium">Échéance</th>
+                    <th className="px-2 py-2 font-medium">Appel</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {arrieresApercu.lignes.map((x) => (
+                    <tr key={x.ligne_id} data-apercu-arrieres={x.ligne_id} data-action={x.action}
+                        className="border-b border-slate-50 last:border-0">
+                      <td className="px-2 py-2 text-slate-700">{x.personne_nom}</td>
+                      <td className="px-2 py-2 text-slate-500">{x.lot_numero}</td>
+                      <td className="px-2 py-2 text-right tabular-nums">{fmtEUR(x.montant)}</td>
+                      <td className="px-2 py-2 text-slate-600">{x.echeance ? fmtDate(x.echeance) : "—"}</td>
+                      <td className="px-2 py-2">
+                        {x.action === "creer" && <Badge color="indigo">À appeler</Badge>}
+                        {x.action === "deja_appele" && <Badge color="green">{x.motif || "Déjà appelé"}</Badge>}
+                        {x.action === "credit" && <Badge color="slate">{x.motif || "Crédit : aucun appel"}</Badge>}
+                        {x.action === "nul" && <Badge color="slate">Montant nul</Badge>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-xs text-slate-500" data-total-arrieres={arrieresApercu.total}>
+              {arrieresApercu.nb_crees} appel(s) à créer · total {fmtEUR(arrieresApercu.total)}
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setArrieresApercu(null)}>Annuler</Button>
+              <Button disabled={busy || arrieresApercu.nb_crees === 0} onClick={appelerArrieres}
+                      data-bouton="confirmer-arrieres">
+                Créer les appels
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={apercu !== null} title="Aperçu du rappel avant envoi" onClose={() => setApercu(null)} wide>
         {apercu && (

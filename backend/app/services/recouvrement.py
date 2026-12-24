@@ -53,7 +53,10 @@ CATEGORIES_TRAVAUX = ("fonds_travaux", "travaux")
 def ventilation_lot(db: Session, copro: Copropriete, lot, periode=None) -> dict:
     """Décompte du lot, par nature.
 
-    Appels triés (échéance puis émission). Imputation en deux passes :
+    Appels triés (échéance puis émission), les appels « arriérés constatés en AG » (nature
+    « arrieres ») EN DERNIER : les provisions courantes sont soldées avant l'arriéré d'un plan de
+    règlement, pour qu'un copropriétaire qui ne paie que ses provisions ne voie pas ses arriérés
+    diminuer (tâche 146). Imputation en deux passes :
     1. les encaissements « fonds de travaux » / « travaux » soldent, du plus ancien au plus récent,
        la part fonds de travaux des appels ; leur reste est une AVANCE TRAVAUX, jamais utilisée
        pour des charges ;
@@ -85,7 +88,9 @@ def ventilation_lot(db: Session, copro: Copropriete, lot, periode=None) -> dict:
     # Appels et encaissements couverts par l'état de reprise de base : hors décompte.
     b = reprise.base(db, copro.id)
     paires = [x for x in paires if reprise.appel_compte(x[1], b) and periode.appel(x[1])]
-    paires.sort(key=lambda x: (x[1].date_echeance or x[1].date_emission or date.min, x[1].id, rang[x[0].lot_id]))
+    paires.sort(key=lambda x: (1 if (x[1].nature or "") == "arrieres" else 0,
+                               x[1].date_echeance or x[1].date_emission or date.min,
+                               x[1].id, rang[x[0].lot_id]))
     encaissements = [m for m in db.query(Mouvement).filter(
         Mouvement.lot_id.in_(ids), Mouvement.type == "encaissement").all()
         if reprise.encaissement_compte(m, b) and periode.encaissement(m)]

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { api, uploadDocument } from "../api";
 import { useUser } from "../auth";
 import type { Exercice, BudgetLine, Appel, Mouvement, Recap, Lot, Regularisation, Repartition, Contrat,
@@ -31,16 +32,18 @@ export default function Comptes() {
   const [regenerer, setRegenerer] = useState(false);
   const [reclassement, setReclassement] = useState<Reclassement | null>(null);
   const [error, setError] = useState("");
+  const [params] = useSearchParams();
 
   useEffect(() => {
     api.get<Exercice[]>("/exercices").then((list) => {
       setExercices(list);
       if (list.length > 0) {
-        const courant = list.find((e) => !e.cloture) ?? list[0];
-        setExId(courant.id);
+        const demande = Number(params.get("exercice"));
+        const choisi = list.find((e) => e.id === demande) ?? list.find((e) => !e.cloture) ?? list[0];
+        setExId(choisi.id);
       }
     }).catch(() => {});
-  }, []);
+  }, [params]);
 
   useEffect(() => {
     if (!exId) return;
@@ -254,6 +257,7 @@ export default function Comptes() {
                           <p className="font-medium text-slate-800">
                             {a.libelle}
                             {a.nature === "travaux" && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">Travaux</span>}
+                            {a.nature === "arrieres" && <span className="ml-2 rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-medium text-indigo-800" title="Arriérés constatés en AG">Arriérés</span>}
                           </p>
                           <p className="text-xs text-slate-500">
                             Émis le {fmtDate(a.date_emission)}

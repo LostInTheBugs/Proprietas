@@ -335,6 +335,10 @@ def delete_appel(appel_id: int, request: Request, db: Session = Depends(get_db),
         raise HTTPException(422, f"Impossible de supprimer un appel de l'exercice {ex.annee} : l'exercice est {etat}.")
     detail = (f"Exercice {ex.annee if ex else '?'} — « {appel.libelle} », total {_eur(appel.montant_total)} €, "
               f"{len(appel.parts)} part(s)")
+    # Appel d'arriérés supprimé : la ligne du plan de règlement redevient « non appelée ».
+    from app.models.plan_reglement import PlanReglementLigne
+    for ligne_plan in db.query(PlanReglementLigne).filter(PlanReglementLigne.appel_id == appel.id).all():
+        ligne_plan.appel_id = None
     db.delete(appel)
     audit.enregistrer(db, "appel_supprime", user=user, copro_id=copro.id, request=request, detail=detail)
     db.commit()
@@ -347,6 +351,9 @@ def _controler_appel_modifiable(db: Session, appel: AppelFonds, ex: Exercice) ->
     if appel.regularisation_de_id is not None:
         raise HTTPException(422, "Appel de régularisation des charges : il est recalculé depuis l'écran de "
                                  "régularisation, pas modifié ici.")
+    if (appel.nature or "provisions") == "arrieres":
+        raise HTTPException(422, "Appel d'arriérés constatés en AG : ses montants viennent du plan de règlement "
+                                 "et ne se modifient pas ici (le supprimer libère la ligne du plan).")
     if ex.cloture or ex.comptes_approuves_le is not None:
         etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
         raise HTTPException(422, f"Impossible de modifier un appel de l'exercice {ex.annee} : l'exercice est {etat}.")
@@ -442,8 +449,8 @@ def _controler_regeneration(db: Session, ex: Exercice) -> list[AppelFonds]:
               or (a.nature or "provisions") != "provisions" or a.cle_id is not None]
     if autres:
         raise HTTPException(422, "La régénération ne s'applique qu'aux appels de provisions générés depuis le budget : "
-                                 f"{len(autres)} appel(s) de l'exercice ne peuvent pas être recréés (travaux, clé de "
-                                 "répartition, reprise ou régularisation).")
+                                 f"{len(autres)} appel(s) de l'exercice ne peuvent pas être recréés (travaux, arriérés, "
+                                 "clé de répartition, reprise ou régularisation).")
     ids = [a.id for a in appels]
     if ids:
         q = db.query(Mouvement).filter(Mouvement.appel_id.in_(ids))

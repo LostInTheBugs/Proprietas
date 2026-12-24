@@ -2007,6 +2007,38 @@ class PlanReglementLigneOut(BaseModel):
     rappel_actif: bool = True
     statut: str = "en_cours"
     statut_label: str = ""
+    # Appel d'arriérés créé depuis cette ligne (tâche 146) : NULL tant que la ligne n'est pas appelée.
+    appel_id: Optional[int] = None
+    appel_libelle: str = ""
+    appel_exercice_id: Optional[int] = None
+    appel_exercice_annee: Optional[int] = None
+    appele: bool = False
+
+
+class PlanReglementArrieresIn(BaseModel):
+    date_emission: Optional[date] = None
+
+
+class PlanReglementArrieresLigneOut(BaseModel):
+    ligne_id: int
+    lot_id: int
+    lot_numero: str = ""
+    personne_nom: str = ""
+    montant: Decimal = Decimal("0")
+    echeance: Optional[date] = None
+    action: str = "creer"             # creer | deja_appele | credit | nul
+    motif: str = ""
+    appel_id: Optional[int] = None
+
+
+class PlanReglementArrieresOut(BaseModel):
+    exercice_id: Optional[int] = None
+    exercice_annee: Optional[int] = None
+    date_emission: date
+    lignes: List[PlanReglementArrieresLigneOut] = []
+    nb_crees: int = 0
+    total: Decimal = Decimal("0")
+    appels_crees: int = 0
 
 
 class PlanReglementOut(BaseModel):
@@ -2082,6 +2114,7 @@ class PlanReglementLigneTableauOut(BaseModel):
     statut: str = "en_cours"
     statut_label: str = ""
     date_constat: Optional[date] = None
+    appele: bool = False
 
 
 class PlanReglementTableauBordOut(BaseModel):

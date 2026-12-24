@@ -46,10 +46,13 @@ class PlanReglementLigne(Base):
     montant_du = Column(Numeric(12, 2), nullable=False, default=0)             # < 0 : crédit du copropriétaire
     echeance = Column(Date, nullable=True)                                     # NULL : échéance du plan
     rappel_actif = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    # Appel d'arriérés créé depuis cette ligne (nature « arrieres ») ; NULL : ligne non encore appelée.
+    appel_id = Column(Integer, ForeignKey("appels_fonds.id", ondelete="SET NULL"), nullable=True, index=True)
 
     plan = relationship("PlanReglement", back_populates="lignes")
     lot = relationship("Lot")
     personne = relationship("User")
+    appel = relationship("AppelFonds")
 
 
 class PlanReglementRappel(Base):

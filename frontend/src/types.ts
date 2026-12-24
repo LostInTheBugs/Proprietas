@@ -172,7 +172,7 @@ export interface Appel {
   inclut_fonds_travaux: boolean;
   fonds_travaux_montant: number;
   cle_id?: number | null;       // appel sur une seule clé ; null : réparti comme le budget
-  nature?: "provisions" | "travaux";   // travaux : hors budget, hors régularisation
+  nature?: "provisions" | "travaux" | "arrieres";   // travaux : hors budget, hors régularisation ; arrieres : constatés en AG
   paye?: boolean;               // au moins un encaissement est imputé sur cet appel
   nb_mouvements?: number;       // mouvements rattachés (tous types)
   parts: AppelLot[];
@@ -866,6 +866,11 @@ export interface PlanReglementLigne {
   rappel_actif: boolean;
   statut: string;
   statut_label: string;
+  appel_id: number | null;
+  appel_libelle: string;
+  appel_exercice_id: number | null;
+  appel_exercice_annee: number | null;
+  appele: boolean;
 }
 
 export interface PlanReglement {
@@ -925,6 +930,7 @@ export interface PlanReglementLigneTableau {
   statut: string;
   statut_label: string;
   date_constat: string | null;
+  appele: boolean;
 }
 
 export interface PlanReglementTableauBord {
@@ -949,4 +955,26 @@ export interface PlanReglementEnvoi {
   sans_email: number;
   deja_envoyes: number;
   erreurs: string[];
+}
+
+export interface PlanReglementArrieresLigne {
+  ligne_id: number;
+  lot_id: number;
+  lot_numero: string;
+  personne_nom: string;
+  montant: number;
+  echeance: string | null;
+  action: "creer" | "deja_appele" | "credit" | "nul";
+  motif: string;
+  appel_id: number | null;
+}
+
+export interface PlanReglementArrieres {
+  exercice_id: number | null;
+  exercice_annee: number | null;
+  date_emission: string;
+  lignes: PlanReglementArrieresLigne[];
+  nb_crees: number;
+  total: number;
+  appels_crees: number;
 }

@@ -16,12 +16,15 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, require_syndic
 from app.core.money import D, arrondi
 from app.models.copropriete import Copropriete
+from app.models.exercice import Exercice
 from app.models.lot import Lot
 from app.models.plan_reglement import PlanReglement, PlanReglementLigne, PlanReglementRappel
 from app.models.user import User
 from app.routes.copro import get_or_create_copro
 from app.schemas import (
     PlanReglementApercuOut,
+    PlanReglementArrieresIn,
+    PlanReglementArrieresOut,
     PlanReglementEnvoiOut,
     PlanReglementEnsembleOut,
     PlanReglementIn,
@@ -69,6 +72,8 @@ def _plan_out(db: Session, plan: PlanReglement, av: dict, user: User,
             continue
         lot = ligne.lot if ligne.lot is not None else db.get(Lot, ligne.lot_id)
         membres = ensembles.membres(db, lot) if lot is not None else []
+        appel = ligne.appel
+        appel_ex = db.get(Exercice, appel.exercice_id) if appel is not None else None
         lignes.append(PlanReglementLigneOut(
             id=ligne.id, lot_id=ligne.lot_id, lot_numero=lot.numero if lot is not None else "",
             libelle_ensemble=ensembles.libelle(membres) if membres else "",
@@ -81,6 +86,10 @@ def _plan_out(db: Session, plan: PlanReglement, av: dict, user: User,
             montant_du=info["montant_du"], verse=info["verse"], reste=info["reste"],
             echeance=info["echeance"], rappel_actif=bool(ligne.rappel_actif),
             statut=info["statut"], statut_label=svc.LIBELLES_STATUT[info["statut"]],
+            appel_id=ligne.appel_id, appel_libelle=appel.libelle if appel is not None else "",
+            appel_exercice_id=appel.exercice_id if appel is not None else None,
+            appel_exercice_annee=appel_ex.annee if appel_ex is not None else None,
+            appele=bool(info.get("appele")),
         ))
         if info["montant_du"] > 0:
             total_du = arrondi(total_du + info["montant_du"])
@@ -294,3 +303,28 @@ def courriers_pdf(plan_id: int, ligne_id: int | None = None, db: Session = Depen
     nom = "".join(c if c.isalnum() or c in "-_." else "-" for c in base) + ".pdf"
     return Response(content=pdf.getvalue(), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{nom}"'})
+
+
+# ---------- Appel des arriérés (tâche 146) ----------
+@router.get("/{plan_id}/arrieres/apercu", response_model=PlanReglementArrieresOut)
+def apercu_arrieres(plan_id: int, date_emission: date | None = None, db: Session = Depends(get_db),
+                    user: User = Depends(require_syndic)):
+    """Ce que « Appeler les arriérés » créerait à cette date d'émission (un appel par débiteur)."""
+    copro = get_or_create_copro(db, user)
+    plan = _plan_ou_404(db, copro, plan_id)
+    return PlanReglementArrieresOut(**svc.apercu_arrieres(db, copro, plan, date_emission or date.today()))
+
+
+@router.post("/{plan_id}/arrieres/appeler", response_model=PlanReglementArrieresOut)
+def appeler_arrieres(plan_id: int, data: PlanReglementArrieresIn, request: Request,
+                     db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+    """Crée UN appel d'arriérés par ligne débitrice (aucun doublon, aucun appel pour un crédit)."""
+    copro = get_or_create_copro(db, user)
+    plan = _plan_ou_404(db, copro, plan_id)
+    res = svc.appeler_arrieres(db, copro, plan, data.date_emission or date.today())
+    ex, ap = res["exercice"], res["apercu"]
+    audit.enregistrer(db, "plan_reglement_arrieres_appeles", user=user, copro_id=copro.id, request=request,
+                      detail=f"« {plan.libelle} » — {res['appels_crees']} appel(s) d'arriérés dans l'exercice "
+                             f"{ex.annee}, total {ap['total']:.2f} €")
+    db.commit()
+    return PlanReglementArrieresOut(**ap)

@@ -107,6 +107,7 @@ export function SommesDuesTuile() {
               <p className="text-xs text-slate-500">
                 {l.statut_label}
                 {l.date_constat ? ` · constat du ${fmtDate(l.date_constat)}` : ""}
+                {!l.appele && l.montant_du > 0 ? " · non encore appelé : versements estimés" : ""}
               </p>
             </div>
           ))
