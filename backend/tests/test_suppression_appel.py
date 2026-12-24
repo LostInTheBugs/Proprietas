@@ -31,8 +31,8 @@ def test_suppression_appel_refusee_si_mouvement_rattache(client, token_a):
     assert r.status_code == 200, r.text
 
     r = client.delete(f"/api/appels/{appel['id']}", headers=auth(token_a))
-    assert r.status_code == 409
-    assert "1 mouvement(s)" in r.json()["detail"]
+    assert r.status_code == 422
+    assert "1 encaissement(s)" in r.json()["detail"]
     # L'appel est toujours là.
     r = client.get(f"/api/exercices/{ex['id']}/appels", headers=auth(token_a))
     assert [a["id"] for a in r.json()] == [appel["id"]]

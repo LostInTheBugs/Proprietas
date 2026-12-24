@@ -173,6 +173,8 @@ export interface Appel {
   fonds_travaux_montant: number;
   cle_id?: number | null;       // appel sur une seule clé ; null : réparti comme le budget
   nature?: "provisions" | "travaux";   // travaux : hors budget, hors régularisation
+  paye?: boolean;               // au moins un encaissement est imputé sur cet appel
+  nb_mouvements?: number;       // mouvements rattachés (tous types)
   parts: AppelLot[];
 }
 

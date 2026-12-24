@@ -27,6 +27,8 @@ export default function Comptes() {
   const [modal, setModal] = useState<null | "exercice" | "budget" | "appel" | "mouvement" | "paiement">(null);
   const [mouvementEdite, setMouvementEdite] = useState<Mouvement | null>(null);
   const [budgetEdite, setBudgetEdite] = useState<BudgetLine | null>(null);
+  const [appelEdite, setAppelEdite] = useState<Appel | null>(null);
+  const [regenerer, setRegenerer] = useState(false);
   const [reclassement, setReclassement] = useState<Reclassement | null>(null);
   const [error, setError] = useState("");
 
@@ -53,6 +55,9 @@ export default function Comptes() {
   }, [exId]);
 
   const totalBudget = budget.reduce((s, b) => s + b.montant, 0);
+  const exSelectionne = exercices.find((e) => e.id === exId);
+  const regenBloquee = appels.some((a) => a.paye || (a.nb_mouvements ?? 0) > 0)
+    || !!exSelectionne?.cloture || !!exSelectionne?.comptes_approuves_le;
 
   return (
     <div className="space-y-6">
@@ -229,7 +234,15 @@ export default function Comptes() {
               )}
             </Card>
 
-            <Card title="Appels de fonds">
+            <Card title="Appels de fonds" action={isSyndic && exId ? (
+              <Button variant="secondary" className="px-2 py-1 text-xs" disabled={regenBloquee}
+                title={regenBloquee
+                  ? "Régénération impossible : un paiement est imputé sur un appel, ou l'exercice est clôturé / approuvé"
+                  : "Supprimer puis recréer les appels de provisions depuis le budget de l'exercice"}
+                onClick={() => setRegenerer(true)}>
+                Regénérer les appels de l'exercice
+              </Button>
+            ) : undefined}>
               {appels.length === 0 ? (
                 <Empty text="Aucun appel de fonds. Les appels sont répartis automatiquement entre les lots au prorata des millièmes." />
               ) : (
@@ -253,19 +266,34 @@ export default function Comptes() {
                             <p className="text-xs text-indigo-600">dont fonds travaux {fmtEUR(a.fonds_travaux_montant)}</p>
                           )}
                           {isSyndic && (
-                            <Button
-                              variant="ghost"
-                              className="mt-1 px-2 py-1 text-xs text-red-600 hover:bg-red-50"
-                              onClick={async () => {
-                                if (!window.confirm(`Supprimer l'appel « ${a.libelle} » ?`)) return;
-                                try {
-                                  await api.del(`/appels/${a.id}`);
-                                  refresh();
-                                } catch (e) { setError(e instanceof Error ? e.message : "Erreur"); }
-                              }}
-                            >
-                              Suppr.
-                            </Button>
+                            <div className="mt-1 flex items-center justify-end gap-1">
+                              <Button
+                                variant="ghost"
+                                className="px-2 py-1 text-xs"
+                                disabled={!!a.paye || !!exSelectionne?.cloture || !!exSelectionne?.comptes_approuves_le}
+                                title={a.paye
+                                  ? "Un paiement est imputé sur cet appel"
+                                  : exSelectionne?.cloture || exSelectionne?.comptes_approuves_le
+                                    ? "Exercice clôturé ou comptes approuvés"
+                                    : "Modifier l'appel"}
+                                onClick={() => setAppelEdite(a)}
+                              >
+                                Modifier
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                className="px-2 py-1 text-xs text-red-600 hover:bg-red-50"
+                                onClick={async () => {
+                                  if (!window.confirm(`Supprimer l'appel « ${a.libelle} » ?`)) return;
+                                  try {
+                                    await api.del(`/appels/${a.id}`);
+                                    refresh();
+                                  } catch (e) { setError(e instanceof Error ? e.message : "Erreur"); }
+                                }}
+                              >
+                                Suppr.
+                              </Button>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -381,6 +409,15 @@ export default function Comptes() {
       {budgetEdite && exId && (
         <BudgetModal exId={exId} cles={cles} initial={budgetEdite} onClose={() => setBudgetEdite(null)}
           onSaved={() => { setBudgetEdite(null); refresh(); }} onError={setError} />
+      )}
+      {appelEdite && (
+        <AppelEditModal appel={appelEdite} onClose={() => setAppelEdite(null)}
+          onSaved={() => { setAppelEdite(null); refresh(); }} />
+      )}
+      {regenerer && exId && (
+        <RegenererAppelsModal exId={exId} nbInitial={appels.length || 4}
+          onClose={() => setRegenerer(false)}
+          onSaved={() => { setRegenerer(false); refresh(); }} />
       )}
     </div>
   );
@@ -661,6 +698,166 @@ function AppelModal({ exId, lots, cles, onClose, onSaved, onError }: { exId: num
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Annuler</Button>
           <Button onClick={save}>Créer l'appel</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function AppelEditModal({ appel, onClose, onSaved }: {
+  appel: Appel; onClose: () => void; onSaved: () => void;
+}) {
+  const [libelle, setLibelle] = useState(appel.libelle);
+  const [dateEmission, setDateEmission] = useState(appel.date_emission);
+  const [dateEcheance, setDateEcheance] = useState(appel.date_echeance ?? "");
+  const [montant, setMontant] = useState(String(appel.montant_total));
+  const [manuel, setManuel] = useState(false);
+  const [parts, setParts] = useState(appel.parts.map((p) => ({
+    lot_id: p.lot_id, lot_numero: p.lot_numero,
+    montant_charges: String(p.montant_charges), montant_fonds_travaux: String(p.montant_fonds_travaux),
+  })));
+  const [err, setErr] = useState("");
+  function majPart(i: number, champ: "montant_charges" | "montant_fonds_travaux", valeur: string) {
+    setParts((l) => l.map((p, j) => (j === i ? { ...p, [champ]: valeur } : p)));
+  }
+  async function save() {
+    setErr("");
+    const corps: Record<string, unknown> = {
+      libelle, date_emission: dateEmission, date_echeance: dateEcheance || null,
+      montant_total: Number(montant),
+    };
+    if (manuel) {
+      corps.parts = parts.map((p) => ({
+        lot_id: p.lot_id, montant_charges: Number(p.montant_charges || 0),
+        montant_fonds_travaux: Number(p.montant_fonds_travaux || 0),
+      }));
+    }
+    try {
+      await api.put(`/appels/${appel.id}`, corps);
+      onSaved();
+    } catch (e) { setErr(e instanceof Error ? e.message : "Erreur"); }
+  }
+  const totalParts = parts.reduce((s, p) => s + Number(p.montant_charges || 0), 0);
+  const totalFtParts = parts.reduce((s, p) => s + Number(p.montant_fonds_travaux || 0), 0);
+  return (
+    <Modal open title="Modifier l'appel de fonds" onClose={onClose}>
+      <div className="space-y-3">
+        {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+        <Input label="Libellé" value={libelle} onChange={(e) => setLibelle(e.target.value)} />
+        <Input label="Montant total (€)" type="number" step="0.01" value={montant} onChange={(e) => setMontant(e.target.value)} />
+        <div className="grid grid-cols-2 gap-3">
+          <Input label="Date d'émission" type="date" value={dateEmission} onChange={(e) => setDateEmission(e.target.value)} />
+          <Input label="Échéance" type="date" value={dateEcheance} onChange={(e) => setDateEcheance(e.target.value)} />
+        </div>
+        <label className="flex items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={manuel} onChange={(e) => setManuel(e.target.checked)} />
+          Ajuster manuellement la répartition par lot
+        </label>
+        {!manuel ? (
+          <p className="text-xs leading-relaxed text-slate-500">
+            Le montant est réparti selon la même règle que la création ; la part du fonds de travaux reste
+            proportionnelle, au centime près.
+          </p>
+        ) : (
+          <div className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm">
+            <p className="text-xs text-slate-500">
+              La somme des parts doit rester égale au montant total ({fmtEUR(Number(montant || 0))}) et celle
+              du fonds de travaux à sa part proportionnelle. Actuellement : {fmtEUR(totalParts)} + {fmtEUR(totalFtParts)} FT.
+            </p>
+            {parts.map((p, i) => (
+              <div key={p.lot_id} className="grid grid-cols-3 items-end gap-2">
+                <span className="pb-2 text-xs font-medium text-slate-600">Lot {p.lot_numero}</span>
+                <Input label="Charges" type="number" step="0.01" value={p.montant_charges}
+                  onChange={(e) => majPart(i, "montant_charges", e.target.value)} />
+                <Input label="Fonds travaux" type="number" step="0.01" value={p.montant_fonds_travaux}
+                  onChange={(e) => majPart(i, "montant_fonds_travaux", e.target.value)} />
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>Annuler</Button>
+          <Button onClick={save}>Enregistrer</Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+interface ApercuRegeneration {
+  appels: { libelle: string; date_emission: string; date_echeance: string | null;
+    montant_total: number; inclut_fonds_travaux: boolean; fonds_travaux_montant: number }[];
+  total: number;
+  fonds_travaux_total: number;
+}
+
+function RegenererAppelsModal({ exId, nbInitial, onClose, onSaved }: {
+  exId: number; nbInitial: number; onClose: () => void; onSaved: () => void;
+}) {
+  const [nb, setNb] = useState(String(Math.min(Math.max(nbInitial, 1), 12)));
+  const [apercu, setApercu] = useState<ApercuRegeneration | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let annule = false;
+    setErr("");
+    const n = Number(nb);
+    if (!Number.isInteger(n) || n < 1 || n > 12) { setApercu(null); return; }
+    api.get<ApercuRegeneration>(`/exercices/${exId}/appels/regeneration/apercu?nb_appels=${n}`)
+      .then((a) => { if (!annule) setApercu(a); })
+      .catch((e) => { if (!annule) { setErr(e instanceof Error ? e.message : "Erreur"); setApercu(null); } });
+    return () => { annule = true; };
+  }, [exId, nb]);
+  async function regenerer() {
+    if (!window.confirm(`Remplacer les appels existants par ${nb} nouvel(aux) appel(s) ?`)) return;
+    setBusy(true); setErr("");
+    try {
+      await api.post(`/exercices/${exId}/appels/regenerer`, { nb_appels: Number(nb) });
+      onSaved();
+    } catch (e) { setErr(e instanceof Error ? e.message : "Erreur"); }
+    finally { setBusy(false); }
+  }
+  return (
+    <Modal open title="Régénérer les appels de l'exercice" onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+        <p className="text-slate-600">
+          Les appels de provisions existants de l'exercice seront supprimés puis recréés depuis le budget voté
+          et la cotisation fonds de travaux. Aucun paiement ne doit être imputé sur un appel.
+        </p>
+        <Input label="Nombre d'appels" type="number" value={nb} onChange={(e) => setNb(e.target.value)} />
+        {apercu && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-100 text-left text-slate-500">
+                  <th className="pb-1 font-medium">Nouvel appel</th>
+                  <th className="pb-1 font-medium">Émission</th>
+                  <th className="pb-1 text-right font-medium">Montant</th>
+                  <th className="pb-1 text-right font-medium">dont FT</th>
+                </tr>
+              </thead>
+              <tbody>
+                {apercu.appels.map((a, i) => (
+                  <tr key={i} className="border-b border-slate-50 last:border-0">
+                    <td className="py-1.5 text-slate-700">{a.libelle}</td>
+                    <td className="py-1.5 text-slate-500">{fmtDate(a.date_emission)}</td>
+                    <td className="py-1.5 text-right tabular-nums">{fmtEUR(a.montant_total)}</td>
+                    <td className="py-1.5 text-right tabular-nums text-indigo-600">{fmtEUR(a.fonds_travaux_montant)}</td>
+                  </tr>
+                ))}
+                <tr className="font-semibold text-slate-800">
+                  <td className="pt-2" colSpan={2}>Total</td>
+                  <td className="pt-2 text-right tabular-nums">{fmtEUR(apercu.total)}</td>
+                  <td className="pt-2 text-right tabular-nums">{fmtEUR(apercu.fonds_travaux_total)}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onClose}>Annuler</Button>
+          <Button onClick={regenerer} disabled={busy || !apercu}>Regénérer</Button>
         </div>
       </div>
     </Modal>
