@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { api } from "../../api";
 import { Badge, Button } from "../../components/ui";
 import type { Lot, Majorite, Resolution } from "../../types";
@@ -174,6 +175,15 @@ export default function ResolutionCard({ r, lots, total, majorites, isSyndic, se
           {r.statut === "rejetee" && <Badge color="red">Rejetée</Badge>}
           {!lecture && isSyndic && r.second_vote_de_id === null && (
             <Button variant="ghost" className="px-2 py-1 text-xs" onClick={onEdit}>Modifier</Button>
+          )}
+          {!lecture && isSyndic && (
+            <Link
+              to={`/sommes-dues?resolution=${r.id}&libelle=${encodeURIComponent(r.libelle)}`}
+              className="rounded-lg px-2 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50"
+              data-bouton="plan-reglement"
+            >
+              Créer un plan de règlement
+            </Link>
           )}
           {!lecture && isSyndic && (
             <Button variant="ghost" className="px-2 py-1 text-xs text-red-600" onClick={supprimer}>Supprimer</Button>

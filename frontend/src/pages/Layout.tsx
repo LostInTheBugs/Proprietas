@@ -18,6 +18,7 @@ const NAV: { to: string; label: string; icon: string; syndic?: boolean }[] = [
   { to: "/contrats", label: "Contrats", icon: "📄" },
   { to: "/carnet", label: "Carnet d'entretien", icon: "🔧" },
   { to: "/recouvrement", label: "Recouvrement", icon: "💶", syndic: true },
+  { to: "/sommes-dues", label: "Suivi des sommes dues", icon: "💳" },
   { to: "/travaux", label: "Travaux", icon: "🔨" },
   { to: "/consolide", label: "Consolidé", icon: "🗂" },
   { to: "/securite", label: "Sécurité", icon: "🔐", syndic: true },

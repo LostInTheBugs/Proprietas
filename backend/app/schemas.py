@@ -1932,3 +1932,144 @@ class ModeleResolutionOut(BaseModel):
 
 class ResolutionsTypesIn(BaseModel):
     codes: List[str] = []
+
+
+# ---------- Plans de règlement : sommes dues décidées en AG (tâche 143) ----------
+class PlanReglementLigneIn(BaseModel):
+    lot_id: int
+    montant_du: Decimal
+    echeance: Optional[date] = None
+    rappel_actif: bool = True
+
+    @field_validator("montant_du")
+    @classmethod
+    def _montant_valide(cls, v: Decimal) -> Decimal:
+        if not v.is_finite() or abs(v) > LIMITE_MONTANT:
+            raise ValueError("Montant invalide.")
+        return v
+
+
+class PlanReglementIn(BaseModel):
+    libelle: str = Field(..., min_length=1, max_length=200)
+    resolution_id: Optional[int] = None
+    date_constat: date
+    echeance: date
+    rappel_periodicite_mois: int = 0
+    rappel_destinataires: str = "tous"
+    rappel_j30: bool = True
+    rappel_lendemain: bool = True
+    lignes: List[PlanReglementLigneIn] = []
+
+
+class PlanReglementMajIn(BaseModel):
+    libelle: Optional[str] = Field(None, max_length=200)
+    echeance: Optional[date] = None
+    statut: Optional[str] = None
+    rappel_periodicite_mois: Optional[int] = None
+    rappel_destinataires: Optional[str] = None
+    rappel_j30: Optional[bool] = None
+    rappel_lendemain: Optional[bool] = None
+    lignes: Optional[List[PlanReglementLigneIn]] = None
+
+
+class PlanReglementLigneOut(BaseModel):
+    id: int
+    lot_id: int
+    lot_numero: str = ""
+    libelle_ensemble: str = ""
+    personne_id: Optional[int] = None
+    personne_nom: str = ""
+    personne_email: str = ""
+    adresse: str = ""
+    notification_postale: bool = False
+    montant_du: Decimal = Decimal("0")
+    verse: Decimal = Decimal("0")
+    reste: Decimal = Decimal("0")
+    echeance: Optional[date] = None
+    rappel_actif: bool = True
+    statut: str = "en_cours"
+    statut_label: str = ""
+
+
+class PlanReglementOut(BaseModel):
+    id: int
+    libelle: str
+    resolution_id: Optional[int] = None
+    ag_date: Optional[date] = None
+    date_constat: date
+    echeance: date
+    statut: str = "actif"
+    rappel_periodicite_mois: int = 0
+    rappel_destinataires: str = "tous"
+    rappel_j30: bool = True
+    rappel_lendemain: bool = True
+    lignes: List[PlanReglementLigneOut] = []
+    total_du: Decimal = Decimal("0")
+    total_verse: Decimal = Decimal("0")
+    total_reste: Decimal = Decimal("0")
+    cree_le: Optional[datetime] = None
+
+
+class PlanReglementEnsembleOut(BaseModel):
+    lot_id: int
+    lot_numero: str = ""
+    libelle: str = ""
+    personne_id: Optional[int] = None
+    personne_nom: str = ""
+    personne_email: str = ""
+    adresse: str = ""
+    notification_postale: bool = False
+
+
+class PlanReglementRappelIn(BaseModel):
+    ligne_id: Optional[int] = None
+
+
+class PlanReglementRappelOut(BaseModel):
+    id: int
+    plan_id: int
+    ligne_id: Optional[int] = None
+    lot_numero: str = ""
+    personne_nom: str = ""
+    email: str = ""
+    type: str = "manuel"
+    jour: Optional[date] = None
+    date_envoi: datetime
+    statut: str = "envoye"
+    reste: Decimal = Decimal("0")
+    message: str = ""
+
+
+class PlanReglementApercuOut(BaseModel):
+    destinataires: List[dict] = []
+    sans_email: List[dict] = []
+
+
+class PlanReglementEnvoiOut(BaseModel):
+    envoyes: int = 0
+    sans_email: int = 0
+    deja_envoyes: int = 0
+    erreurs: List[str] = []
+
+
+class PlanReglementLigneTableauOut(BaseModel):
+    plan_id: int
+    plan_libelle: str = ""
+    plan_statut: str = "actif"
+    ligne_id: int
+    montant_du: Decimal = Decimal("0")
+    verse: Decimal = Decimal("0")
+    reste: Decimal = Decimal("0")
+    echeance: Optional[date] = None
+    statut: str = "en_cours"
+    statut_label: str = ""
+    date_constat: Optional[date] = None
+
+
+class PlanReglementTableauBordOut(BaseModel):
+    role: str
+    total_restant_du: Optional[Decimal] = None
+    nb_en_retard: Optional[int] = None
+    prochaine_echeance: Optional[date] = None
+    nb_plans_actifs: Optional[int] = None
+    mes_lignes: List[PlanReglementLigneTableauOut] = []

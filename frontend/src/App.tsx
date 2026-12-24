@@ -16,6 +16,7 @@ import Contrats from "./pages/Contrats";
 import Carnet from "./pages/Carnet";
 import Settings from "./pages/Settings";
 import Recouvrement from "./pages/Recouvrement";
+import SommesDues from "./pages/SommesDues";
 import TravauxPage from "./pages/Travaux";
 import Consolide from "./pages/Consolide";
 import Securite from "./pages/Securite";
@@ -69,6 +70,7 @@ export default function App() {
           <Route path="contrats" element={<Contrats />} />
           <Route path="carnet" element={<Carnet />} />
           <Route path="recouvrement" element={<SyndicRoute><Recouvrement /></SyndicRoute>} />
+          <Route path="sommes-dues" element={<SommesDues />} />
           <Route path="relances" element={<Navigate to="/recouvrement" replace />} />
           <Route path="travaux" element={<TravauxPage />} />
           <Route path="consolide" element={<Consolide />} />

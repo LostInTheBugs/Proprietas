@@ -7,6 +7,8 @@ import type {
   DecompteLigne,
   ExerciceARegulariser,
   Mise19_2,
+  EnsembleSolde,
+  Lot,
   Recap,
   RecouvrementActe,
   RecouvrementDossier,
@@ -92,8 +94,14 @@ export default function Recouvrement() {
   const [tauxBusy, setTauxBusy] = useState(false);
   // Charges pas encore régularisées : les relances ne portent que sur les appels émis.
   const [attente, setAttente] = useState<ExerciceARegulariser[]>([]);
+  const [impayes, setImpayes] = useState<EnsembleSolde[]>([]);
   useEffect(() => {
-    api.get<Recap>("/recap").then((r) => setAttente(r.a_regulariser ?? [])).catch(() => {});
+    api.get<Recap>("/recap").then((r) => {
+      setAttente(r.a_regulariser ?? []);
+      // Ce que montrait l'ancienne tuile « Impayés » du tableau de bord : solde des appels par ensemble.
+      const unites: EnsembleSolde[] = r.ensembles ?? r.lots.map((l) => ({ ...l, annexes: [] as Lot[] }));
+      setImpayes(unites.filter((l) => l.solde > 0.01));
+    }).catch(() => {});
   }, []);
 
   const load = useCallback(async () => {
@@ -334,6 +342,33 @@ export default function Recouvrement() {
       </Card>
 
       <VendeursCard />
+
+      <Card title="Impayés par lot (solde des appels — ancienne tuile du tableau de bord)">
+        {impayes.length === 0 ? (
+          <p className="text-sm text-slate-500">Tous les lots sont à jour : aucun appel impayé.</p>
+        ) : (
+          <div className="space-y-3" data-bloc="impayes-par-lot">
+            {impayes.map((l) => (
+              <div key={l.lot.id} className="flex items-center justify-between rounded-lg bg-red-50/60 px-3 py-2.5">
+                <div>
+                  <p className="text-sm font-medium text-slate-800">
+                    Lot {l.lot.numero}{l.annexes.length > 0 && ` + ${l.annexes.map((a) => a.numero).join(", ")}`}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {l.appels_charges + l.appels_fonds > 0
+                      ? `${((l.encaisse / (l.appels_charges + l.appels_fonds)) * 100).toFixed(0)} % payé`
+                      : "aucun appel"}
+                  </p>
+                </div>
+                <span className="text-sm font-bold text-red-600">{fmtEUR(l.solde)}</span>
+              </div>
+            ))}
+            <p className="pt-1 text-sm text-slate-600">
+              Total des impayés : <span className="font-bold text-red-600">{fmtEUR(impayes.reduce((s, l) => s + l.solde, 0))}</span>
+            </p>
+          </div>
+        )}
+      </Card>
 
       <Card title="Historique des relances">
         {historique.length === 0 ? (

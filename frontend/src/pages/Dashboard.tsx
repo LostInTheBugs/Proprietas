@@ -11,6 +11,7 @@ import { MandatsAlerte } from "../components/Mandats";
 import { SoldesARegulariser } from "../components/SoldesARegulariser";
 import { ComptesParAnnee } from "../components/ComptesParAnnee";
 import { ChargesRecuperables } from "../components/ChargesRecuperables";
+import { SommesDuesTuile } from "../components/SommesDues";
 
 const MOIS_COURTS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
@@ -51,8 +52,6 @@ export default function Dashboard() {
   const tauxRecouvrement = recap.budget_previsionnel > 0 ? (recap.encaisse / recap.budget_previsionnel) * 100 : 0;
   // Lots non séparables : une ligne par ensemble (lot principal + annexes).
   const unites: EnsembleSolde[] = recap.ensembles ?? recap.lots.map((l) => ({ ...l, annexes: [] as Lot[] }));
-  const impayes = unites.filter((l) => l.solde > 0.01);
-  const totalImpayes = impayes.reduce((s, l) => s + l.solde, 0);
   // Exercices pas encore régularisés : soldes incomplets, colonne « Estimé ».
   const attente = recap.a_regulariser ?? [];
 
@@ -283,7 +282,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
         <Card title="Situation par lot (état daté)" action={
           unites.some((u) => u.annexes.length > 0)
             ? <span className="text-xs text-slate-500">lots non séparables regroupés</span> : undefined
@@ -364,39 +363,7 @@ export default function Dashboard() {
           )}
         </Card>
 
-        <Card title="Impayés">
-          {impayes.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-6 text-center">
-              <span className="text-3xl">{attente.length > 0 ? "⚠️" : "✅"}</span>
-              <p className="text-sm text-slate-600">
-                {attente.length > 0
-                  ? "Aucun appel impayé, mais des sommes ne sont pas encore appelées : voir la colonne « Estimé (cumul) »."
-                  : "Tous les lots sont à jour."}
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {impayes.map((l) => (
-                <div key={l.lot.id} className="flex items-center justify-between rounded-lg bg-red-50/60 px-3 py-2.5">
-                  <div>
-                    <p className="text-sm font-medium text-slate-800">
-                      Lot {l.lot.numero}{l.annexes.length > 0 && ` + ${l.annexes.map((a) => a.numero).join(", ")}`}
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      {l.appels_charges + l.appels_fonds > 0
-                        ? `${((l.encaisse / (l.appels_charges + l.appels_fonds)) * 100).toFixed(0)} % payé`
-                        : "aucun appel"}
-                    </p>
-                  </div>
-                  <span className="text-sm font-bold text-red-600">{fmtEUR(l.solde)}</span>
-                </div>
-              ))}
-              <p className="pt-1 text-sm text-slate-600">
-                Total des impayés : <span className="font-bold text-red-600">{fmtEUR(totalImpayes)}</span>
-              </p>
-            </div>
-          )}
-        </Card>
+        <SommesDuesTuile />
       </div>
 
       <ComptesParAnnee syndic={isSyndic} />

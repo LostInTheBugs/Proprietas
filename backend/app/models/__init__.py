@@ -26,6 +26,7 @@ from app.models.message import Message
 from app.models.mandat import Mandat
 from app.models.supervision import Incident, MesureServeur
 from app.models.invitation_acces import InvitationAcces
+from app.models.plan_reglement import PlanReglement, PlanReglementLigne, PlanReglementRappel
 
 __all__ = [
     "User", "UserCopro", "Copropriete", "Lot", "Exercice", "BudgetLine",
@@ -33,4 +34,5 @@ __all__ = [
     "AgSondage", "AgSondageProposition", "AgSondageDisponibilite", "AgReponse", "CleRepartition", "CleLot", "Document", "DossierDocument", "Entretien", "Invitation", "Relance",
     "Travaux", "Contact", "Contrat", "AuditLog", "InstanceState", "ActeRecouvrement",
     "NotificationPV", "EtatReprise", "EtatRepriseLigne", "LigneReleve", "Mutation", "Message", "VoteCorrespondance", "Mandat", "MesureServeur", "Incident", "InvitationAcces",
+    "PlanReglement", "PlanReglementLigne", "PlanReglementRappel",
 ]
