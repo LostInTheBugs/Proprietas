@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_syndic
-from app.models.user import User
+from app.models.user import User, UserCopro
 from app.models.lot import Lot
 from app.models.exercice import Exercice, BudgetLine
 from app.models.appel import AppelFonds, AppelLot
@@ -283,9 +283,27 @@ def _appel_out(db: Session, a: AppelFonds) -> AppelOut:
     parts = []
     for p in a.parts:
         lot = db.query(Lot).filter(Lot.id == p.lot_id).first()
+        # Rattachement à l'ensemble : le lot principal n'est retenu que s'il appartient à la MÊME
+        # copropriété que le lot (isolation ; même règle que services/ensembles.principal).
+        principal = None
+        if lot is not None and lot.lot_principal_id and lot.lot_principal_id != lot.id:
+            candidat = db.get(Lot, lot.lot_principal_id)
+            if candidat is not None and candidat.copropriete_id == lot.copropriete_id:
+                principal = candidat
+        porteur = principal if principal is not None else lot
+        proprietaire_nom = ""
+        if porteur is not None and porteur.proprietaire_id:
+            proprio = (db.query(User).join(UserCopro, UserCopro.user_id == User.id)
+                       .filter(User.id == porteur.proprietaire_id,
+                               UserCopro.copropriete_id == porteur.copropriete_id).first())
+            if proprio is not None:
+                proprietaire_nom = f"{proprio.prenom or ''} {proprio.nom or ''}".strip()
         parts.append(AppelLotOut(
             id=p.id, lot_id=p.lot_id,
             lot_numero=lot.numero if lot else f"#{p.lot_id}",
+            lot_principal_id=principal.id if principal is not None else None,
+            lot_principal_numero=principal.numero if principal is not None else "",
+            proprietaire_nom=proprietaire_nom,
             montant_charges=p.montant_charges,
             montant_fonds_travaux=p.montant_fonds_travaux,
         ))
@@ -295,7 +313,7 @@ def _appel_out(db: Session, a: AppelFonds) -> AppelOut:
         date_emission=a.date_emission, date_echeance=a.date_echeance,
         montant_total=a.montant_total, inclut_fonds_travaux=a.inclut_fonds_travaux,
         fonds_travaux_montant=a.fonds_travaux_montant, cle_id=a.cle_id, nature=a.nature or "provisions",
-        paye=paye, nb_mouvements=nb_mouvements, parts=parts,
+        paye=paye > 0, nb_mouvements=nb_mouvements, parts=parts,
     )
 
 
