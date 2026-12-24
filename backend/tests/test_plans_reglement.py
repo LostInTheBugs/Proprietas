@@ -323,7 +323,12 @@ def test_periodicite_mensuelle_pas_de_doublon_le_meme_jour(db, copro_a, faux_smt
         ("periodique", date(2026, 3, 10), "envoye", "fred@test.fr"),
     ]
     corps = faux_smtp.envois[0][2]
-    assert "Plan de règlement" in corps and "1 000,00 €" in corps and "01/07/2026" in corps
+    assert "1 000,00 €" in corps and "01/07/2026" in corps
+    # Sans date d'AG : variante sans elle, et le libellé du plan n'est que dans l'objet.
+    assert ("Les sommes restant dues au 10/01/2026 ont été constatées. Les copropriétaires "
+            "concernés se sont engagés à les régler par virement sur le compte du syndicat au "
+            "plus tard le 01/07/2026.") in corps, corps
+    assert "Sommes dues au 12/12/2026" not in corps and "assemblée générale" not in corps
     assert "demandez le RIB" in corps     # pas de compte bancaire renseigné
 
 
@@ -417,8 +422,12 @@ def test_apercu_puis_envoi_manuel_et_historique(db, client, copro_a, syndic_a, t
     dest = r.json()["destinataires"]
     assert sorted(d["email"] for d in dest) == ["fred@test.fr", "laurence@test.fr"]
     corps = next(d["corps"] for d in dest if d["email"] == "fred@test.fr")
-    assert "Sommes dues au 12/12/2026" in corps and "2 177,85 €" in corps and "FR76 3000" in corps
+    assert "2 177,85 €" in corps and "FR76 3000" in corps
     assert "01/07/2027" in corps and "Reste à payer" in corps
+    assert ("Les sommes restant dues au 12/12/2026 ont été constatées. Les copropriétaires "
+            "concernés se sont engagés à les régler par virement sur le compte du syndicat au "
+            "plus tard le 01/07/2027.") in corps, corps
+    assert "Sommes dues au 12/12/2026" not in corps
     assert faux_smtp.envois == []      # l'aperçu n'envoie rien
 
     # Envoi à un seul débiteur.
@@ -485,7 +494,10 @@ def test_courrier_pdf_individuel_et_groupe(db, client, copro_a, syndic_a, token_
     assert "Fred Dupont" in t and "12 rue des Lilas" in t
     assert "2177,85 €" in t or "2 177,85 €" in t
     assert "500,00 €" in t and "1 677,85 €" in t
-    assert "12/12/2026" in t and "01/07/2027" in t and "Sommes restant dues" in t
+    assert ("Lors de l'assemblée générale du 12/12/2026, les sommes restant dues ont été "
+            "constatées. Les copropriétaires concernés se sont engagés à les régler par virement "
+            "sur le compte du syndicat au plus tard le 01/07/2027.") in t, t
+    assert "Sommes restant dues au 12/12/2026" not in t and "Sommes dues au 12/12/2026" in t
     assert "Laurence" not in t and "Michel" not in t
 
     # PDF groupé : un courrier par page, seulement les débiteurs (le crédit de Laurence est exclu).

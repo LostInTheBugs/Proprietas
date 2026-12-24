@@ -282,7 +282,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
         <Card title="Situation par lot (état daté)" action={
           unites.some((u) => u.annexes.length > 0)
             ? <span className="text-xs text-slate-500">lots non séparables regroupés</span> : undefined

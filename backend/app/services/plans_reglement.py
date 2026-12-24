@@ -172,23 +172,19 @@ def preparer_rappel(copro: Copropriete, plan: PlanReglement, info: dict,
     """Sujet et corps du rappel (e-mail et courrier : même contenu)."""
     sujet = f"Rappel — {plan.libelle} — {copro.nom}"
     prenom = (personne.prenom or personne.nom or "") if personne is not None else ""
-    resolution = plan.resolution if plan.resolution_id is not None else None
-    libelle_res = (resolution.libelle or "").strip() if resolution is not None else ""
-    decision = f" (« {libelle_res} »)" if libelle_res else ""
     if ag_date:
-        intro = (f"L'assemblée générale du {_date_fr(ag_date)} a constaté{decision} les sommes restant dues "
-                 f"au {_date_fr(plan.date_constat)} et les copropriétaires concernés se sont engagés à "
-                 f"les régler par virement sur le compte du syndicat au plus tard le {_date_fr(info['echeance'])}.")
+        intro = (f"Lors de l'assemblée générale du {_date_fr(ag_date)}, les sommes restant dues ont été "
+                 f"constatées. Les copropriétaires concernés se sont engagés à les régler par virement "
+                 f"sur le compte du syndicat au plus tard le {_date_fr(info['echeance'])}.")
     else:
-        intro = (f"Le constat du {_date_fr(plan.date_constat)}{decision} porte sur les sommes restant dues par "
-                 f"les copropriétaires, à régler par virement sur le compte du syndicat au plus tard le "
-                 f"{_date_fr(info['echeance'])}.")
+        intro = (f"Les sommes restant dues au {_date_fr(plan.date_constat)} ont été constatées. "
+                 f"Les copropriétaires concernés se sont engagés à les régler par virement sur le "
+                 f"compte du syndicat au plus tard le {_date_fr(info['echeance'])}.")
     corps = "\n".join([
         f"Bonjour {prenom}," if prenom else "Bonjour,",
         "",
         intro,
         "",
-        f"Plan de règlement : {plan.libelle}",
         f"Montant dû : {eur(info['montant_du'])}",
         f"Déjà versé : {eur(info['verse'])}",
         f"Reste à payer : {eur(info['reste'])}",
