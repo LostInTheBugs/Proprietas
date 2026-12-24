@@ -54,6 +54,11 @@ class Mouvement(Base):
     releve_ligne = relationship("LigneReleve", back_populates="mouvements")
 
     @property
+    def appel_libelle(self) -> str:
+        """Libellé de l'appel sur lequel le paiement est lettré (vue Pydantic MouvementOut)."""
+        return self.appel.libelle if self.appel is not None else ""
+
+    @property
     def cle_nom(self) -> str:
         """Nom de la clé de répartition (vue Pydantic MouvementOut) ; « » : charges générales."""
         return self.cle.nom if self.cle is not None else ""

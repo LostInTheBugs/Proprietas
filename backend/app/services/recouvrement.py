@@ -53,7 +53,10 @@ CATEGORIES_TRAVAUX = ("fonds_travaux", "travaux")
 def ventilation_lot(db: Session, copro: Copropriete, lot, periode=None) -> dict:
     """Décompte du lot, par nature.
 
-    Appels triés (échéance puis émission). Imputation en deux passes :
+    Appels triés (échéance puis émission), les appels « arriérés constatés en AG » (nature
+    « arrieres ») EN DERNIER : les provisions courantes sont soldées avant l'arriéré d'un plan de
+    règlement, pour qu'un copropriétaire qui ne paie que ses provisions ne voie pas ses arriérés
+    diminuer (tâche 146). Imputation en deux passes :
     1. les encaissements « fonds de travaux » / « travaux » soldent, du plus ancien au plus récent,
        la part fonds de travaux des appels ; leur reste est une AVANCE TRAVAUX, jamais utilisée
        pour des charges ;
@@ -85,14 +88,12 @@ def ventilation_lot(db: Session, copro: Copropriete, lot, periode=None) -> dict:
     # Appels et encaissements couverts par l'état de reprise de base : hors décompte.
     b = reprise.base(db, copro.id)
     paires = [x for x in paires if reprise.appel_compte(x[1], b) and periode.appel(x[1])]
-    paires.sort(key=lambda x: (x[1].date_echeance or x[1].date_emission or date.min, x[1].id, rang[x[0].lot_id]))
+    paires.sort(key=lambda x: (1 if (x[1].nature or "") == "arrieres" else 0,
+                               x[1].date_echeance or x[1].date_emission or date.min,
+                               x[1].id, rang[x[0].lot_id]))
     encaissements = [m for m in db.query(Mouvement).filter(
         Mouvement.lot_id.in_(ids), Mouvement.type == "encaissement").all()
         if reprise.encaissement_compte(m, b) and periode.encaissement(m)]
-    reste_trav = arrondi(somme(D(m.montant or 0) for m in encaissements
-                               if (m.categorie or "") in CATEGORIES_TRAVAUX))
-    general = arrondi(somme(D(m.montant or 0) for m in encaissements
-                            if (m.categorie or "") not in CATEGORIES_TRAVAUX))
 
     # Composantes dues de chaque appel. Un montant total négatif est un CRÉDIT : il s'ajoute aux
     # paiements généraux et vient en déduction des appels dus, même antérieurs.
@@ -110,7 +111,56 @@ def ventilation_lot(db: Session, copro: Copropriete, lot, periode=None) -> dict:
         if f < 0:
             c, f = c + f, D(0)
         composantes.append([c, f])
+
+    # Lettrage : un paiement rattaché à un appel (`Mouvement.appel_id`) s'impute d'abord sur cet
+    # appel, plafonné à son reste dû. Son surplus rejoint ensuite le FIFO ordinaire.
+    index_appel = {appel.id: i for i, (_, appel, _) in enumerate(paires)}
+    lettre = [False] * len(paires)
+    lettrees = sorted(
+        (m for m in encaissements if m.appel_id in index_appel and D(m.montant or 0) > 0),
+        key=lambda m: (m.date, m.id),
+    )
+    reste_trav = D(0)
+    general = D(0)
+    for m in encaissements:
+        montant = D(m.montant or 0)
+        if m.appel_id in index_appel and montant > 0:
+            continue
+        if (m.categorie or "") in CATEGORIES_TRAVAUX:
+            reste_trav += montant
+        else:
+            general += montant
+    reste_trav = arrondi(reste_trav)
     reste_gen = arrondi(general + credits)
+
+    # Lettrage travaux puis général (même priorité de nature que le FIFO ci-dessous).
+    for m in lettrees:
+        if (m.categorie or "") not in CATEGORIES_TRAVAUX:
+            continue
+        i = index_appel[m.appel_id]
+        comp = composantes[i]
+        montant = arrondi(D(m.montant or 0))
+        if comp is not None:
+            x = min(montant, comp[1])
+            comp[1] = arrondi(comp[1] - x)
+            montant = arrondi(montant - x)
+            if x > 0:
+                lettre[i] = True
+        reste_trav = arrondi(reste_trav + montant)
+    for m in lettrees:
+        if (m.categorie or "") in CATEGORIES_TRAVAUX:
+            continue
+        i = index_appel[m.appel_id]
+        comp = composantes[i]
+        montant = arrondi(D(m.montant or 0))
+        if comp is not None:
+            for j in (0, 1):
+                x = min(montant, comp[j])
+                comp[j] = arrondi(comp[j] - x)
+                montant = arrondi(montant - x)
+                if x > 0:
+                    lettre[i] = True
+        reste_gen = arrondi(reste_gen + montant)
 
     # Passe 1 : paiements travaux sur la part fonds de travaux.
     for comp in composantes:
@@ -129,7 +179,7 @@ def ventilation_lot(db: Session, copro: Copropriete, lot, periode=None) -> dict:
             reste_gen = arrondi(reste_gen - x)
 
     lignes = []
-    for (part, appel, ex), comp in zip(paires, composantes):
+    for (part, appel, ex), comp, est_lettre in zip(paires, composantes, lettre):
         montant = arrondi((part.montant_charges or D(0)) + (part.montant_fonds_travaux or D(0)))
         rc, rf = (D(0), D(0)) if comp is None else (comp[0], comp[1])
         echeance = appel.date_echeance or appel.date_emission
@@ -152,6 +202,7 @@ def ventilation_lot(db: Session, copro: Copropriete, lot, periode=None) -> dict:
             "restant_du_fonds": rf,
             "echu": bool(echeance and echeance <= date.today()),
             "comptes_approuves": ex.comptes_approuves_le is not None,
+            "lettre": est_lettre,
         })
     return {
         "lignes": lignes,

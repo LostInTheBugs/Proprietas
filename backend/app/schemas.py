@@ -528,6 +528,12 @@ class AppelLotOut(BaseModel):
     id: int
     lot_id: int
     lot_numero: str = ""
+    # Ensemble (lot principal + annexes, services/ensembles.py) : lot principal de rattachement
+    # (null si le lot est lui-même le principal ou un lot seul), son numéro, et le nom du
+    # propriétaire de l'ensemble (celui du lot principal).
+    lot_principal_id: Optional[int] = None
+    lot_principal_numero: str = ""
+    proprietaire_nom: str = ""
     montant_charges: float = 0.0
     montant_fonds_travaux: float = 0.0
 
@@ -714,6 +720,8 @@ class PaiementIn(BaseModel):
     montant: Montant
     libelle: str = "Virement"
     repartition: List[PaiementPart]
+    # Lettrage facultatif : appel sur lequel imputer le paiement en priorité.
+    appel_id: Optional[int] = None
 
 
 class RepartitionLot(BaseModel):
@@ -824,6 +832,7 @@ class MouvementOut(MouvementIn):
     paye_le: Optional[date] = None   # facture réglée après sa date : date du paiement
     cle_nom: str = ""                # nom de la clé de répartition (« » : charges générales)
     avance_par_nom: str = ""
+    appel_libelle: str = ""          # libellé de l'appel sur lequel le paiement est lettré
 
 
 # ---------- Etat daté / récap ----------
@@ -1634,6 +1643,7 @@ class DecompteLigne(BaseModel):
     restant_du_charges: float = 0.0
     restant_du_fonds: float = 0.0
     echu: bool = False
+    lettre: bool = False
 
 
 class RecouvrementActeOut(BaseModel):
@@ -2007,6 +2017,52 @@ class PlanReglementLigneOut(BaseModel):
     rappel_actif: bool = True
     statut: str = "en_cours"
     statut_label: str = ""
+    # Appel d'arriérés créé depuis cette ligne (tâche 146) : NULL tant que la ligne n'est pas appelée.
+    appel_id: Optional[int] = None
+    appel_libelle: str = ""
+    appel_exercice_id: Optional[int] = None
+    appel_exercice_annee: Optional[int] = None
+    appele: bool = False
+    credit_impute: bool = False
+
+
+class PlanReglementCreditIn(BaseModel):
+    exercice_annee: int
+
+
+class AppelLettrageOut(BaseModel):
+    id: int
+    libelle: str = ""
+    nature: str = "provisions"
+    exercice_annee: int
+    date_echeance: Optional[date] = None
+    restant_du: Decimal = Decimal("0")
+
+
+class PlanReglementArrieresIn(BaseModel):
+    date_emission: Optional[date] = None
+
+
+class PlanReglementArrieresLigneOut(BaseModel):
+    ligne_id: int
+    lot_id: int
+    lot_numero: str = ""
+    personne_nom: str = ""
+    montant: Decimal = Decimal("0")
+    echeance: Optional[date] = None
+    action: str = "creer"             # creer | deja_appele | credit | nul
+    motif: str = ""
+    appel_id: Optional[int] = None
+
+
+class PlanReglementArrieresOut(BaseModel):
+    exercice_id: Optional[int] = None
+    exercice_annee: Optional[int] = None
+    date_emission: date
+    lignes: List[PlanReglementArrieresLigneOut] = []
+    nb_crees: int = 0
+    total: Decimal = Decimal("0")
+    appels_crees: int = 0
 
 
 class PlanReglementOut(BaseModel):
@@ -2082,6 +2138,7 @@ class PlanReglementLigneTableauOut(BaseModel):
     statut: str = "en_cours"
     statut_label: str = ""
     date_constat: Optional[date] = None
+    appele: bool = False
 
 
 class PlanReglementTableauBordOut(BaseModel):

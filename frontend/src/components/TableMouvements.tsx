@@ -8,7 +8,8 @@ export const CATEGORIES: [string, string][] = [
   ["charges", "Charges"], ["fonds_travaux", "Fonds de travaux"], ["travaux", "Travaux"], ["assurance", "Assurance"],
   ["energie", "Énergie"], ["entretien", "Entretien"], ["autre", "Autre"],
 ];
-const libCategorie = (c: string) => (c === "avance" ? "Remboursement d'avance" : CATEGORIES.find(([v]) => v === c)?.[1] ?? c);
+const libCategorie = (c: string) => (c === "avance" ? "Remboursement d'avance"
+  : c === "avoir" ? "Avoir (crédit constaté en AG)" : CATEGORIES.find(([v]) => v === c)?.[1] ?? c);
 
 /** Avance, remboursement ou déduction : à qui, et si rien n'est passé par la banque. */
 function LigneAvance({ m }: { m: Mouvement }) {
@@ -188,6 +189,11 @@ export function TableMouvements({ mouvements, exercices, exId, lots, contrats, d
                   </td>
                   <td className="py-2 text-slate-700">
                     {m.libelle}
+                    {m.appel_id && (
+                      <span className="mt-0.5 block">
+                        <Badge color="indigo">lettré{m.appel_libelle ? ` — ${m.appel_libelle}` : ` appel #${m.appel_id}`}</Badge>
+                      </span>
+                    )}
                     <LigneAvance m={m} />
                     {m.cle_nom && <span className="block text-xs text-indigo-700">clé : {m.cle_nom}</span>}
                     {m.document_id && (

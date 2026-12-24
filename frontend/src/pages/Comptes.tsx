@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { api, uploadDocument } from "../api";
 import { useUser } from "../auth";
-import type { Exercice, BudgetLine, Appel, Mouvement, Recap, Lot, Regularisation, Repartition, Contrat,
-  Document as DocumentFichier, User } from "../types";
+import type { Exercice, BudgetLine, Appel, AppelLettrage, Mouvement, Recap, Lot, Regularisation, Repartition,
+  Contrat, Document as DocumentFichier, User } from "../types";
 import { fmtEUR, fmtDate } from "../types";
 import { Button, Card, Input, Modal, Select, Badge, Empty } from "../components/ui";
 import { TableMouvements } from "../components/TableMouvements";
 import { AvancesCard } from "../components/Avances";
 import { OptionsCles, useCles, type Cle } from "../components/Cles";
+import { grouperParts, sommeCentimes } from "../ensembleAppel";
 
 export default function Comptes() {
   const { user } = useUser();
@@ -31,16 +33,18 @@ export default function Comptes() {
   const [regenerer, setRegenerer] = useState(false);
   const [reclassement, setReclassement] = useState<Reclassement | null>(null);
   const [error, setError] = useState("");
+  const [params] = useSearchParams();
 
   useEffect(() => {
     api.get<Exercice[]>("/exercices").then((list) => {
       setExercices(list);
       if (list.length > 0) {
-        const courant = list.find((e) => !e.cloture) ?? list[0];
-        setExId(courant.id);
+        const demande = Number(params.get("exercice"));
+        const choisi = list.find((e) => e.id === demande) ?? list.find((e) => !e.cloture) ?? list[0];
+        setExId(choisi.id);
       }
     }).catch(() => {});
-  }, []);
+  }, [params]);
 
   useEffect(() => {
     if (!exId) return;
@@ -254,6 +258,7 @@ export default function Comptes() {
                           <p className="font-medium text-slate-800">
                             {a.libelle}
                             {a.nature === "travaux" && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">Travaux</span>}
+                            {a.nature === "arrieres" && <span className="ml-2 rounded bg-indigo-100 px-1.5 py-0.5 text-xs font-medium text-indigo-800" title="Arriérés constatés en AG">Arriérés</span>}
                           </p>
                           <p className="text-xs text-slate-500">
                             Émis le {fmtDate(a.date_emission)}
@@ -261,7 +266,9 @@ export default function Comptes() {
                           </p>
                         </div>
                         <div className="text-right">
-                          <p className="font-bold tabular-nums text-slate-800">
+                          <p className="font-bold tabular-nums text-slate-800"
+                            data-total-appel={a.id}
+                            data-montant={(a.montant_total + (a.inclut_fonds_travaux ? a.fonds_travaux_montant : 0)).toFixed(2)}>
                             {fmtEUR(a.montant_total + (a.inclut_fonds_travaux ? a.fonds_travaux_montant : 0))}
                           </p>
                           {a.inclut_fonds_travaux && (
@@ -301,13 +308,18 @@ export default function Comptes() {
                           )}
                         </div>
                       </div>
-                      <div className="mt-2 grid grid-cols-2 gap-1 text-xs sm:grid-cols-4">
-                        {a.parts.map((p) => (
-                          <div key={p.id} className="rounded bg-slate-50 px-2 py-1.5">
-                            <span className="font-medium text-slate-600">Lot {p.lot_numero}</span>
-                            <span className="block tabular-nums text-slate-700">{fmtEUR(p.montant_charges)}</span>
-                            {p.montant_fonds_travaux > 0 && (
-                              <span className="text-indigo-600">+ {fmtEUR(p.montant_fonds_travaux)} FT</span>
+                      <div className="mt-2 grid grid-cols-1 gap-1 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                        {grouperParts(a.parts).map((g) => (
+                          <div key={g.cle} className="rounded bg-slate-50 px-2 py-1.5"
+                            data-tuile-appel={a.id} data-ensemble={g.cle} data-montant={g.total.toFixed(2)}>
+                            <span className="font-medium text-slate-600">
+                              {g.libelle}{g.proprietaire ? ` — ${g.proprietaire}` : ""}
+                            </span>
+                            <span className="block tabular-nums text-slate-700">{fmtEUR(g.total)}</span>
+                            {g.fonds > 0 && (
+                              <span className="text-indigo-600">
+                                {fmtEUR(g.charges)} + {fmtEUR(g.fonds)} FT
+                              </span>
                             )}
                           </div>
                         ))}
@@ -768,15 +780,38 @@ function AppelEditModal({ appel, onClose, onSaved }: {
               La somme des parts doit rester égale au montant total ({fmtEUR(Number(montant || 0))}) et celle
               du fonds de travaux à sa part proportionnelle. Actuellement : {fmtEUR(totalParts)} + {fmtEUR(totalFtParts)} FT = {fmtEUR(totalParts + totalFtParts)}.
             </p>
-            {parts.map((p, i) => (
-              <div key={p.lot_id} className="grid grid-cols-3 items-end gap-2">
-                <span className="pb-2 text-xs font-medium text-slate-600">Lot {p.lot_numero}</span>
-                <Input label="Charges" type="number" step="0.01" value={p.montant_charges}
-                  onChange={(e) => majPart(i, "montant_charges", e.target.value)} />
-                <Input label="Fonds travaux" type="number" step="0.01" value={p.montant_fonds_travaux}
-                  onChange={(e) => majPart(i, "montant_fonds_travaux", e.target.value)} />
-              </div>
-            ))}
+            {grouperParts(appel.parts).map((g) => {
+              // Saisie conservée lot par lot (la part est stockée par lot), lignes regroupées
+              // sous leur ensemble avec un sous-total.
+              const indices = g.parts
+                .map((lp) => parts.findIndex((p) => p.lot_id === lp.lot_id))
+                .filter((i) => i >= 0);
+              const sousCharges = sommeCentimes(indices.map((i) => Number(parts[i].montant_charges || 0)));
+              const sousFt = sommeCentimes(indices.map((i) => Number(parts[i].montant_fonds_travaux || 0)));
+              return (
+                <div key={g.cle} className="rounded-lg border border-slate-100 p-2">
+                  <p className="mb-1 text-xs font-semibold text-slate-600">
+                    {g.libelle}{g.proprietaire ? ` — ${g.proprietaire}` : ""}
+                  </p>
+                  {indices.map((i) => (
+                    <div key={parts[i].lot_id} className="grid grid-cols-3 items-end gap-2">
+                      <span className="pb-2 text-xs font-medium text-slate-600">Lot {parts[i].lot_numero}</span>
+                      <Input label="Charges" type="number" step="0.01" value={parts[i].montant_charges}
+                        onChange={(e) => majPart(i, "montant_charges", e.target.value)} />
+                      <Input label="Fonds travaux" type="number" step="0.01" value={parts[i].montant_fonds_travaux}
+                        onChange={(e) => majPart(i, "montant_fonds_travaux", e.target.value)} />
+                    </div>
+                  ))}
+                  {indices.length > 1 && (
+                    <p className="mt-1 text-right text-xs tabular-nums text-slate-500"
+                      data-sous-total-ensemble={g.cle}
+                      data-montant={sommeCentimes([sousCharges, sousFt]).toFixed(2)}>
+                      Sous-total {g.libelle} : {fmtEUR(sousCharges)} + {fmtEUR(sousFt)} FT = {fmtEUR(sommeCentimes([sousCharges, sousFt]))}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
         <div className="flex justify-end gap-2">
@@ -890,6 +925,8 @@ function MouvementModal({ exId, exercices, lots, contrats, documents, comptes, c
   const [categorie, setCategorie] = useState(initial?.categorie ?? "charges");
   const [montant, setMontant] = useState(initial ? String(initial.montant) : "");
   const [lotId, setLotId] = useState(initial?.lot_id != null ? String(initial.lot_id) : "");
+  const [appelId, setAppelId] = useState(initial?.appel_id != null ? String(initial.appel_id) : "");
+  const [appelsLettrage, setAppelsLettrage] = useState<AppelLettrage[]>([]);
   // Paiement d'une dépense : par le compte de la copropriété (""), pas encore réglée (« a_payer »), ou de sa
   // poche par une personne (son id : avance).
   const [avanceParId, setAvanceParId] = useState(
@@ -902,6 +939,21 @@ function MouvementModal({ exId, exercices, lots, contrats, documents, comptes, c
   // Remboursement ou déduction d'une avance (créés depuis « Avances à régler ») : la personne ne se change pas ici.
   const reglementAvance = !!initial?.avance_par_id && (initial.type === "encaissement" || initial.categorie === "avance");
   const avance = type === "depense" && categorie !== "avance" && avanceParId !== "" && !aPayer;
+  useEffect(() => {
+    if (type !== "encaissement" || lotId === "") {
+      setAppelsLettrage([]);
+      return;
+    }
+    let vivant = true;
+    api.get<AppelLettrage[]>(`/paiements/appels?lot_id=${lotId}`)
+      .then((list) => {
+        if (!vivant) return;
+        setAppelsLettrage(list);
+        setAppelId((cur) => (list.some((a) => String(a.id) === cur) ? cur : ""));
+      })
+      .catch(() => { if (vivant) setAppelsLettrage([]); });
+    return () => { vivant = false; };
+  }, [type, lotId]);
   async function save() {
     try {
       // Nouveau fichier joint : déposé dans Documents (catégorie facture), puis rattaché.
@@ -913,7 +965,7 @@ function MouvementModal({ exId, exercices, lots, contrats, documents, comptes, c
       const corps = {
         date, libelle, type, categorie, montant: Number(montant),
         lot_id: lotId === "" ? null : Number(lotId),
-        appel_id: initial?.appel_id ?? null,
+        appel_id: type === "encaissement" && lotId !== "" && appelId !== "" ? Number(appelId) : null,
         exercice_id: Number(exerciceId),
         contrat_id: contratId === "" ? null : Number(contratId),
         document_id: docId,
@@ -965,6 +1017,7 @@ function MouvementModal({ exId, exercices, lots, contrats, documents, comptes, c
             <option value="entretien">Entretien</option>
             <option value="autre">Autre</option>
             {initial?.categorie === "avance" && <option value="avance">Remboursement d'avance</option>}
+            {initial?.categorie === "avoir" && <option value="avoir">Avoir (crédit constaté en AG)</option>}
           </Select>
         </div>
         {reglementAvance ? (
@@ -1014,6 +1067,16 @@ function MouvementModal({ exId, exercices, lots, contrats, documents, comptes, c
         {type === "depense" && lotId === "" && categorie !== "avance" && cles.length > 0 && (
           <Select label="Répartition" value={cleId} onChange={(e) => setCleId(e.target.value)}>
             <OptionsCles cles={cles} />
+          </Select>
+        )}
+        {type === "encaissement" && lotId !== "" && (
+          <Select label="Affecter à" value={appelId} onChange={(e) => setAppelId(e.target.value)}>
+            <option value="">Automatique (FIFO)</option>
+            {appelsLettrage.map((a) => (
+              <option key={a.id} value={a.id}>
+                Appel #{a.id} — {a.libelle} ({a.exercice_annee}){a.restant_du > 0.005 ? ` — reste ${fmtEUR(a.restant_du)}` : " — soldé"}
+              </option>
+            ))}
           </Select>
         )}
         {type === "depense" && !["avance", "fonds_travaux"].includes(categorie) && (
@@ -1070,6 +1133,8 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
       .map((l) => [l.proprietaire_id as number, l.proprietaire_nom || `Compte #${l.proprietaire_id}`])).entries(),
   ).sort((a, b) => a[1].localeCompare(b[1]));
   const [proprietaireId, setProprietaireId] = useState("");
+  const [appelId, setAppelId] = useState("");
+  const [appelsLettrage, setAppelsLettrage] = useState<AppelLettrage[]>([]);
   const [date, setDate] = useState(initial?.date ?? new Date().toISOString().slice(0, 10));
   const [montant, setMontant] = useState(initial ? String(initial.montant) : "");
   const [libelle, setLibelle] = useState(initial?.libelle || "Virement");
@@ -1077,12 +1142,22 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
   const [parts, setParts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    setAppelId("");
+    if (!proprietaireId) { setAppelsLettrage([]); return; }
+    let vivant = true;
+    api.get<AppelLettrage[]>(`/paiements/appels?proprietaire_id=${proprietaireId}`)
+      .then((list) => { if (vivant) setAppelsLettrage(list); })
+      .catch(() => { if (vivant) setAppelsLettrage([]); });
+    return () => { vivant = false; };
+  }, [proprietaireId]);
+
   const montantNum = Number(montant.replace(",", "."));
   useEffect(() => {
     setRep(null);
     if (!proprietaireId || !(montantNum > 0)) return;
     const t = setTimeout(() => {
-      api.get<Repartition>(`/paiements/repartition?proprietaire_id=${proprietaireId}&montant=${montantNum}`)
+      api.get<Repartition>(`/paiements/repartition?proprietaire_id=${proprietaireId}&montant=${montantNum}${appelId ? `&appel_id=${appelId}` : ""}`)
         .then((r) => {
           setRep(r);
           setParts(Object.fromEntries(r.lots.flatMap((l) => [
@@ -1092,7 +1167,7 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
         .catch((e) => onError(e instanceof Error ? e.message : "Erreur"));
     }, 300);
     return () => clearTimeout(t);
-  }, [proprietaireId, montantNum]);
+  }, [proprietaireId, montantNum, appelId]);
 
   const valeur = (cle: string) => Number((parts[cle] ?? "0").replace(",", ".")) || 0;
   const total = rep
@@ -1106,6 +1181,7 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
     try {
       const crees = await api.post<Mouvement[]>("/paiements", {
         proprietaire_id: Number(proprietaireId), date, montant: montantNum, libelle,
+        appel_id: appelId === "" ? null : Number(appelId),
         repartition: rep.lots.map((l) => ({
           lot_id: l.lot_id, montant: valeur(`${l.lot_id}-c`), montant_travaux: valeur(`${l.lot_id}-t`),
         })),
@@ -1125,6 +1201,21 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
             </option>
           ))}
         </Select>
+        <Select label="Affecter à" value={appelId} onChange={(e) => setAppelId(e.target.value)}>
+          <option value="">Automatique (FIFO par échéance)</option>
+          {appelsLettrage.map((a) => (
+            <option key={a.id} value={a.id}>
+              Appel #{a.id} — {a.libelle} ({a.exercice_annee})
+              {a.date_echeance ? ` — échéance ${fmtDate(a.date_echeance)}` : ""}
+              {a.restant_du > 0.005 ? ` — reste ${fmtEUR(a.restant_du)}` : " — soldé"}
+            </option>
+          ))}
+        </Select>
+        {appelId && (
+          <p className="text-xs text-indigo-700">
+            Le paiement est lettré sur l'appel choisi : son reste dû est soldé en priorité, le surplus suit le FIFO.
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Input label="Date de réception" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           <Input label="Montant reçu (€)" inputMode="decimal" value={montant} placeholder="0,00"

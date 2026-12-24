@@ -22,6 +22,12 @@ Rappels (même planificateur que les relances, core/scheduler.py → run_rappels
 - un seul envoi par ligne, par type et par jour : le journal `plans_reglement_rappels` porte le
   jour de l'envoi, le destinataire et le résultat ; le planificateur peut tourner plusieurs fois
   le même jour sans doubler.
+
+Appel des arriérés (tâche 146) : `appeler_arrieres` crée UN appel de nature « arrieres » par ligne
+débitrice, dans l'exercice de la date d'émission, à l'échéance de la ligne (à défaut du plan), avec
+une seule part sur le lot principal de l'ensemble (sans fonds de travaux, hors provisions de la
+régularisation). La ligne garde le lien (`plan_reglement_ligne.appel_id`) : rappeler ne double
+jamais, un crédit ne crée aucun appel, et supprimer l'appel libère la ligne.
 """
 from __future__ import annotations
 
@@ -29,14 +35,18 @@ import calendar
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.money import D, arrondi, somme
+from app.models.appel import AppelFonds, AppelLot
 from app.models.copropriete import Copropriete
+from app.models.exercice import Exercice
 from app.models.lot import Lot
+from app.models.mouvement import Mouvement
 from app.models.plan_reglement import PlanReglement, PlanReglementLigne, PlanReglementRappel
 from app.models.user import User
-from app.services import emailer, ensembles, envoi_serie, soldes
+from app.services import emailer, ensembles, envoi_serie, recouvrement, soldes
 
 PERIODICITES = (0, 1, 2, 3, 6)
 DESTINATAIRES = ("tous", "selection")
@@ -47,6 +57,7 @@ LIBELLES_STATUT = {
     "en_cours": "En cours",
     "en_retard": "En retard",
     "credit": "Crédit à imputer / à rembourser",
+    "credit_impute": "Crédit imputé",
 }
 
 
@@ -82,12 +93,33 @@ def _membres(db: Session, ligne: PlanReglementLigne) -> list[Lot]:
     return ensembles.membres(db, lot) if lot is not None else []
 
 
+def _verse_sur_appel(db: Session, copro: Copropriete, lot, appel_id: int,
+                     vents: dict[int, dict]) -> Decimal:
+    """Montant déjà imputé à cet appel par le recouvrement (FIFO) pour l'ensemble du lot."""
+    if lot is None:
+        return D(0)
+    if lot.id not in vents:
+        vents[lot.id] = recouvrement.ventilation_lot(db, copro, lot)
+    for l in vents[lot.id]["lignes"]:
+        if l["appel_id"] == appel_id:
+            return arrondi(D(l["montant"]) - D(l["restant_du"]))
+    return D(0)
+
+
 def calcul_avancement(db: Session, copro: Copropriete, plans: list[PlanReglement],
                       aujourd_hui: date | None = None) -> dict[tuple[int, int], dict]:
-    """Avancement de chaque ligne : { (plan_id, ligne_id): {montant_du, verse, reste, statut, echeance} }.
+    """Avancement de chaque ligne : { (plan_id, ligne_id): {montant_du, verse, reste, statut, echeance,
+    appele, appel_id} }.
 
     Les plans reçus servent au calcul FIFO : passer TOUS les plans de la copropriété pour qu'un
     versement fait après deux constats s'impute d'abord sur le plus ancien.
+
+    Ligne dont les arriérés sont appelés (`appel_id` renseigné, tâche 146) : `verse` est le montant
+    imputé à SON appel par le recouvrement (FIFO de `ventilation_lot`, où les appels « arrieres »
+    viennent après les provisions) — un copropriétaire qui ne paie que ses provisions mensuelles ne
+    voit donc pas ses arriérés diminuer. Ligne non encore appelée : comportement historique (tous
+    les encaissements de l'ensemble datés après le constat, FIFO entre les plans), signalé à
+    l'écran comme une estimation (`appele` = False).
     """
     today = aujourd_hui or date.today()
     result: dict[tuple[int, int], dict] = {}
@@ -96,42 +128,52 @@ def calcul_avancement(db: Session, copro: Copropriete, plans: list[PlanReglement
         for ligne in plan.lignes:
             par_ensemble.setdefault(ligne.lot_id, []).append((plan, ligne))
 
+    vents: dict[int, dict] = {}
     for lot_id, items in par_ensemble.items():
         lot = db.get(Lot, lot_id)
-        paiements = []
-        for membre in (ensembles.membres(db, lot) if lot is not None else []):
-            paiements.extend(soldes.encaissements_lot(db, membre))
-        paiements = [m for m in paiements if D(m.montant or 0) > 0]
-        paiements.sort(key=lambda m: (m.date, m.id))
-
-        items.sort(key=lambda x: (x[0].date_constat, x[0].id, x[1].id))
-        restes = {}
-        verses = {}
+        verses: dict[tuple[int, int], Decimal] = {}
+        non_appeles = []
         for plan, ligne in items:
-            md = arrondi(D(ligne.montant_du or 0))
-            restes[(plan.id, ligne.id)] = md if md > 0 else D(0)
-            verses[(plan.id, ligne.id)] = D(0)
+            if ligne.appel_id:
+                verses[(plan.id, ligne.id)] = _verse_sur_appel(db, copro, lot, ligne.appel_id, vents)
+            else:
+                non_appeles.append((plan, ligne))
+        if non_appeles:
+            paiements = []
+            for membre in (ensembles.membres(db, lot) if lot is not None else []):
+                paiements.extend(soldes.encaissements_lot(db, membre))
+            paiements = [m for m in paiements if D(m.montant or 0) > 0]
+            paiements.sort(key=lambda m: (m.date, m.id))
 
-        for mouvement in paiements:
-            montant = arrondi(D(mouvement.montant or 0))
-            for plan, ligne in items:
-                cle = (plan.id, ligne.id)
-                if restes[cle] <= 0 or mouvement.date <= plan.date_constat:
-                    continue
-                x = min(montant, restes[cle])
-                restes[cle] = arrondi(restes[cle] - x)
-                verses[cle] = arrondi(verses[cle] + x)
-                montant = arrondi(montant - x)
-                if montant <= 0:
-                    break
+            items_nc = sorted(non_appeles, key=lambda x: (x[0].date_constat, x[0].id, x[1].id))
+            restes = {}
+            for plan, ligne in items_nc:
+                md = arrondi(D(ligne.montant_du or 0))
+                restes[(plan.id, ligne.id)] = md if md > 0 else D(0)
+                verses[(plan.id, ligne.id)] = D(0)
+
+            for mouvement in paiements:
+                montant = arrondi(D(mouvement.montant or 0))
+                for plan, ligne in items_nc:
+                    cle = (plan.id, ligne.id)
+                    if restes[cle] <= 0 or mouvement.date <= plan.date_constat:
+                        continue
+                    x = min(montant, restes[cle])
+                    restes[cle] = arrondi(restes[cle] - x)
+                    verses[cle] = arrondi(verses[cle] + x)
+                    montant = arrondi(montant - x)
+                    if montant <= 0:
+                        break
 
         for plan, ligne in items:
             cle = (plan.id, ligne.id)
             md = arrondi(D(ligne.montant_du or 0))
             echeance = ligne.echeance or plan.echeance
+            appele = bool(ligne.appel_id)
             if md < 0:
-                result[cle] = {"montant_du": md, "verse": D(0), "reste": md, "statut": "credit",
-                               "echeance": echeance}
+                statut = "credit_impute" if ligne.credit_impute else "credit"
+                result[cle] = {"montant_du": md, "verse": D(0), "reste": md, "statut": statut,
+                               "echeance": echeance, "appele": appele, "appel_id": ligne.appel_id}
                 continue
             verse = verses[cle]
             reste = arrondi(md - verse)
@@ -142,7 +184,7 @@ def calcul_avancement(db: Session, copro: Copropriete, plans: list[PlanReglement
             else:
                 statut = "en_cours"
             result[cle] = {"montant_du": md, "verse": verse, "reste": reste, "statut": statut,
-                           "echeance": echeance}
+                           "echeance": echeance, "appele": appele, "appel_id": ligne.appel_id}
     return result
 
 
@@ -228,7 +270,7 @@ def _derniers_rappels(db: Session, ligne_id: int) -> dict[str, date]:
 
 def types_dus(plan: PlanReglement, info: dict, today: date, deja: dict[str, date]) -> list[str]:
     """Types de rappel automatique à envoyer aujourd'hui pour cette ligne."""
-    if plan.statut != "actif" or info["statut"] in ("credit", "a_jour") or info["reste"] <= D("0.005"):
+    if plan.statut != "actif" or info["statut"] in ("credit", "credit_impute", "a_jour") or info["reste"] <= D("0.005"):
         return []
     echeance = info.get("echeance")
     types = []
@@ -409,7 +451,7 @@ def tableau_bord(db: Session, copro: Copropriete, user: User,
                            "ligne_id": ligne.id, "montant_du": info["montant_du"], "verse": info["verse"],
                            "reste": info["reste"], "echeance": info["echeance"],
                            "statut": info["statut"], "statut_label": LIBELLES_STATUT[info["statut"]],
-                           "date_constat": plan.date_constat})
+                           "date_constat": plan.date_constat, "appele": bool(info.get("appele"))})
     return {"role": "coproprietaire", "total_restant_du": None, "nb_en_retard": None,
             "prochaine_echeance": None, "nb_plans_actifs": None, "mes_lignes": lignes}
 
@@ -499,3 +541,174 @@ def creer_plan(db: Session, copro: Copropriete, data, user: User) -> PlanRegleme
     db.add(plan)
     db.flush()
     return plan
+
+
+def _exercice_emission(db: Session, copro: Copropriete, date_emission: date) -> Exercice:
+    """Exercice qui contient la date d'émission : il doit exister, être ouvert et non approuvé."""
+    ex = (db.query(Exercice)
+          .filter(Exercice.copropriete_id == copro.id, Exercice.annee == date_emission.year).first())
+    if ex is None:
+        raise HTTPException(422, f"Aucun exercice {date_emission.year} dans cette copropriété : "
+                                 "créez-le avant d'appeler des arriérés à cette date.")
+    if ex.cloture or ex.comptes_approuves_le is not None:
+        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
+        raise HTTPException(422, f"Impossible d'appeler des arriérés sur l'exercice {ex.annee} : "
+                                 f"l'exercice est {etat}.")
+    return ex
+
+
+def apercu_arrieres(db: Session, copro: Copropriete, plan: PlanReglement,
+                    date_emission: date) -> dict:
+    """Ce que « Appeler les arriérés » créerait : un appel par ligne débitrice non encore appelée.
+
+    Chaque ligne reçoit une action : `creer` (un appel sera créé), `deja_appele` (ligne déjà liée à
+    son appel), `credit` (montant négatif, aucun appel) ou `nul` (montant nul).
+    """
+    ex = _exercice_emission(db, copro, date_emission)
+    lignes = []
+    total = D(0)
+    creables = 0
+    for ligne in plan.lignes:
+        lot = ligne.lot if ligne.lot is not None else db.get(Lot, ligne.lot_id)
+        personne = proprietaire(db, ligne)
+        nom = f"{personne.prenom} {personne.nom}".strip() if personne is not None else "—"
+        md = arrondi(D(ligne.montant_du or 0))
+        if ligne.appel_id is not None:
+            action, motif = "deja_appele", f"déjà appelé (appel #{ligne.appel_id})"
+        elif md < 0:
+            action, motif = "credit", "crédit du copropriétaire : aucun appel"
+        elif md == 0:
+            action, motif = "nul", "montant nul"
+        else:
+            action, motif = "creer", ""
+            creables += 1
+            total = arrondi(total + md)
+        lignes.append({"ligne_id": ligne.id, "lot_id": ligne.lot_id,
+                       "lot_numero": lot.numero if lot is not None else "",
+                       "personne_nom": nom, "montant": md,
+                       "echeance": ligne.echeance or plan.echeance,
+                       "action": action, "motif": motif, "appel_id": ligne.appel_id})
+    return {"exercice_id": ex.id, "exercice_annee": ex.annee, "date_emission": date_emission,
+            "lignes": lignes, "nb_crees": creables, "total": total, "appels_crees": 0}
+
+
+def appeler_arrieres(db: Session, copro: Copropriete, plan: PlanReglement,
+                     date_emission: date) -> dict:
+    """Crée UN appel « arrieres » par ligne débitrice, dans l'exercice de `date_emission`.
+
+    Retour : {"exercice": Exercice, "appels_crees": n, "apercu": {...}} (l'aperçu porte l'état
+    après création : lignes créées passées en `deja_appele`). Aucun doublon : une ligne déjà
+    appelée n'est jamais rappelée ; un crédit ne crée rien ; rappeler la fonction crée 0 appel.
+    """
+    if plan.statut != "actif":
+        raise HTTPException(409, "Plan clos : aucun appel d'arriérés n'est créé.")
+    ex = _exercice_emission(db, copro, date_emission)
+    apercu = apercu_arrieres(db, copro, plan, date_emission)
+    par_ligne = {x["ligne_id"]: x for x in apercu["lignes"]}
+    crees = 0
+    total = D(0)
+    for ligne in sorted(plan.lignes, key=lambda l: l.id):
+        if par_ligne[ligne.id]["action"] != "creer":
+            continue
+        lot = ligne.lot if ligne.lot is not None else db.get(Lot, ligne.lot_id)
+        montant = arrondi(D(ligne.montant_du or 0))
+        appel = AppelFonds(
+            exercice_id=ex.id,
+            libelle=(f"Arriérés constatés en AG — {plan.libelle} — "
+                     f"lot {lot.numero if lot is not None else ligne.lot_id}"),
+            date_emission=date_emission, date_echeance=ligne.echeance or plan.echeance,
+            montant_total=montant, inclut_fonds_travaux=False, fonds_travaux_montant=D(0),
+            cle_id=None, nature="arrieres",
+        )
+        db.add(appel)
+        db.flush()
+        db.add(AppelLot(appel_id=appel.id, lot_id=ligne.lot_id, montant_charges=montant,
+                        montant_fonds_travaux=D(0)))
+        ligne.appel_id = appel.id
+        par_ligne[ligne.id].update(action="deja_appele", motif=f"appel #{appel.id} créé",
+                                   appel_id=appel.id)
+        crees += 1
+        total = arrondi(total + montant)
+    db.flush()
+    apercu["appels_crees"] = crees
+    apercu["total"] = total
+    return {"exercice": ex, "appels_crees": crees, "apercu": apercu}
+
+
+def imputer_credit(db: Session, copro: Copropriete, plan: PlanReglement,
+                   ligne: PlanReglementLigne, exercice_annee: int) -> dict:
+    """Impute le crédit d'une ligne (montant négatif) sur les provisions de l'exercice choisi.
+
+    Représentation : un AVOIR par appel de provisions non payé, dans l'ordre d'échéance, jusqu'à
+    épuisement du crédit — encaissement interne `categorie="avoir"`, `hors_banque=True`, lettré sur
+    l'appel (`appel_id`). Aucune part d'appel n'est modifiée (les appels et la régularisation des
+    charges restent justes) et la trésorerie bancaire ne bouge pas.
+    """
+    if plan.statut != "actif":
+        raise HTTPException(409, "Plan clos : aucun crédit n'est imputé.")
+    credit = arrondi(-D(ligne.montant_du or 0))
+    if credit <= D("0.005"):
+        raise HTTPException(422, "Cette ligne n'est pas un crédit du copropriétaire.")
+    if ligne.credit_impute:
+        raise HTTPException(409, "Ce crédit est déjà imputé sur les provisions.")
+    ex = (db.query(Exercice)
+          .filter(Exercice.copropriete_id == copro.id, Exercice.annee == exercice_annee).first())
+    if ex is None:
+        raise HTTPException(422, f"Aucun exercice {exercice_annee} dans cette copropriété.")
+    if ex.cloture or ex.comptes_approuves_le is not None:
+        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
+        raise HTTPException(422, f"Impossible d'imputer un crédit sur l'exercice {ex.annee} : "
+                                 f"l'exercice est {etat}.")
+    lot = ligne.lot if ligne.lot is not None else db.get(Lot, ligne.lot_id)
+    if lot is None:
+        raise HTTPException(422, "Lot de la ligne introuvable.")
+    ids = [l.id for l in ensembles.membres(db, lot)]
+    lignes_appels = (db.query(AppelFonds, AppelLot)
+                     .join(AppelLot, AppelLot.appel_id == AppelFonds.id)
+                     .filter(AppelFonds.exercice_id == ex.id,
+                             AppelFonds.nature == "provisions",
+                             AppelFonds.regularisation_de_id.is_(None),
+                             AppelFonds.reprise_etat_id.is_(None),
+                             AppelLot.lot_id.in_(ids))
+                     .order_by(AppelFonds.date_echeance, AppelFonds.date_emission, AppelFonds.id).all())
+    # Appels uniques dans l'ordre d'échéance (un appel peut porter une part sur plusieurs lots).
+    ordre: list[AppelFonds] = []
+    vus = set()
+    for appel, _part in lignes_appels:
+        if appel.id not in vus:
+            vus.add(appel.id)
+            ordre.append(appel)
+    vent = recouvrement.ventilation_lot(db, copro, lot)
+    rest_par_appel: dict[int, D] = {}
+    for l in vent["lignes"]:
+        rest_par_appel[l["appel_id"]] = arrondi(rest_par_appel.get(l["appel_id"], D(0)) + D(l["restant_du"]))
+    disponibilités = [(appel, rest_par_appel.get(appel.id, D(0))) for appel in ordre
+                      if rest_par_appel.get(appel.id, D(0)) > D("0.005")]
+    dispo = arrondi(somme(r for _, r in disponibilités))
+    if dispo < credit:
+        raise HTTPException(422, f"Crédit de {credit:.2f} € : seuls {dispo:.2f} € de provisions non payées "
+                                 f"sont disponibles sur l'exercice {exercice_annee}."
+                            .replace(".", ","))
+    jour = date.today() if date.today().year == ex.annee else date(ex.annee, 1, 1)
+    reste = credit
+    avoirs = []
+    for appel, dispo_appel in disponibilités:
+        if reste <= D("0.005"):
+            break
+        x = arrondi(min(reste, dispo_appel))
+        if x <= D("0.005"):
+            continue
+        m = Mouvement(copropriete_id=copro.id, exercice_id=ex.id, date=jour,
+                      libelle=(f"Avoir — crédit constaté en AG — {plan.libelle} — "
+                               f"lot {lot.numero} — appel #{appel.id}"),
+                      type="encaissement", categorie="avoir", montant=x,
+                      lot_id=ligne.lot_id, appel_id=appel.id, hors_banque=True)
+        db.add(m)
+        db.flush()
+        avoirs.append({"id": m.id, "appel_id": appel.id, "montant": x,
+                       "libelle": appel.libelle or ""})
+        reste = arrondi(reste - x)
+    ligne.credit_impute = True
+    db.flush()
+    return {"ligne_id": ligne.id, "exercice_id": ex.id, "exercice_annee": ex.annee,
+            "credit": credit, "impute": credit, "avoirs": avoirs}

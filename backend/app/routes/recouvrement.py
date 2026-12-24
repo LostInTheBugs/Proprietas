@@ -97,6 +97,7 @@ def _ligne_out(l: dict) -> DecompteLigne:
         restant_du_charges=l.get("restant_du_charges") or D(0),
         restant_du_fonds=l.get("restant_du_fonds") or D(0),
         echu=bool(l.get("echu")),
+        lettre=bool(l.get("lettre")),
     )
 
 
