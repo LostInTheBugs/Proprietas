@@ -99,15 +99,15 @@ def verifier_adresse(url: str, reseau_local: bool = True) -> str:
 
 
 # ---------------------------------------------------------------- WebDAV
-def _taille_webdav(valeur: str | None) -> int | None:
-    """Taille annoncée par WebDAV : 1 à 18 chiffres, sinon inconnue (None).
+def _taille_webdav(valeur: str | None) -> int:
+    """Taille annoncée par WebDAV : 1 à 18 chiffres, sinon 0 (taille non annoncée).
 
     La longueur est bornée AVANT int() : une chaîne de plus de 4 300 chiffres lève
     ValueError sous Python 3.11.
     """
     if valeur and re.fullmatch(r"[0-9]{1,18}", valeur):
         return int(valeur)
-    return None
+    return 0
 
 
 class StockageWebDAV:
@@ -176,7 +176,7 @@ class StockageWebDAV:
         taille = racine.findtext(".//{DAV:}getcontentlength")
         return _taille_webdav(taille)
 
-    def lister_arbre(self, profondeur: int = 4, maximum: int = 5000) -> dict[str, int | None]:
+    def lister_arbre(self, profondeur: int = 4, maximum: int = 5000) -> dict[str, int]:
         """Tous les fichiers sous le dossier du drive : { chemin relatif: taille }.
 
         Parcours dossier par dossier (PROPFIND Depth: 1, admis partout), `profondeur` niveaux au plus,
