@@ -368,3 +368,28 @@ def test_pv_pdf_texte_trop_grand_ne_casse_pas(client, token_a, db, copro_a):
     db.commit()
     data = _pdf_non_vide(generer_pv_pdf(copro_a, db.get(AG, ag["id"]), db))
     assert data.startswith(b"%PDF")
+
+def test_colspan_5000_chiffres_sans_exception_cellule_non_fusionnee():
+    html = '<table><tr><td colspan="' + "9" * 5000 + '">x</td></tr></table>'
+    propre = nettoyer_texte_riche(html)
+    assert propre.count("<td") == 1, propre[:200]
+    assert "colspan" not in propre
+
+
+def test_colspan_zeros_en_tete():
+    def cellules(span):
+        html = '<table><tr><td colspan="' + span + '">x</td></tr></table>'
+        return nettoyer_texte_riche(html).count("<td")
+    assert cellules("007") == 7
+    assert cellules("0007") == 1
+
+
+def test_api_resolution_colspan_5000_chiffres_jamais_500(client, token_a, db, copro_a):
+    h = auth(token_a)
+    ag = client.post("/api/ag", json={"date": "2026-06-15", "type_ag": "annuelle"}, headers=h).json()
+    texte = '<table><tr><td colspan="' + "9" * 5000 + '">x</td></tr></table>'
+    r = client.post(f"/api/ag/{ag['id']}/resolutions",
+                    json={"numero": 1, "libelle": "Travaux", "texte": texte, "majorite": "art24"},
+                    headers=h)
+    assert r.status_code in (200, 201, 422), r.text
+

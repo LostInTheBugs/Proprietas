@@ -79,6 +79,19 @@ def test_par_le_lien_de_l_email(client, db, copro_a, syndic_a, token_a, envois):
     assert "Choisissez le copropriétaire" in erreur.text
 
 
+def test_lien_mandataire_id_hors_1_a_9_chiffres_jamais_500(client, db, copro_a, syndic_a, token_a, envois):
+    marie, paul = _immeuble(db, copro_a, syndic_a, [450, 450])
+    ag_id = _ag(client, token_a)
+    client.post(f"/api/ag/{ag_id}/invitations", headers=auth(token_a))
+    corps = next(c for d, c in envois if d == "c1@exemple.fr")
+    lien = next(l for l in corps.splitlines() if "/api/ag/confirmation/" in l).removeprefix("https://copro.exemple.fr")
+    for mauvais in ("9" * 5000, "1234567890"):
+        r = client.post(lien, data={"reponse": "pouvoir", "mandataire_id": mauvais})
+        assert r.status_code == 200, r.text
+        assert "Choisissez le copropriétaire" in r.text      # traité comme non numérique (None)
+    assert db.query(AgReponse).count() == 0
+
+
 def test_depuis_le_compte_et_tableau_du_syndic(client, db, copro_a, syndic_a, token_a):
     marie, paul, jean = _immeuble(db, copro_a, syndic_a, [300, 300, 300])
     ag_id = _ag(client, token_a)

@@ -85,6 +85,24 @@ def test_noms_lisibles_et_surs():
             drive.valider_chemin(mauvais)
 
 
+def test_taille_webdav_bornee_avant_conversion(monkeypatch):
+    assert drive._taille_webdav("12") == 12
+    assert drive._taille_webdav("0") == 0
+    assert drive._taille_webdav("9" * 18) == int("9" * 18)
+    for mauvaise in ("", None, "abc", "-1", "1.5", "9" * 19, "9" * 5000, " "):
+        assert drive._taille_webdav(mauvaise) is None
+    import httpx
+    from urllib.parse import urlsplit
+    xml = ("<?xml version=\"1.0\"?><d:multistatus xmlns:d=\"DAV:\"><d:response>"
+           f"<d:href>{urlsplit(URL).path}/{DOSSIER}/Factures/a.pdf</d:href><d:propstat><d:prop>"
+           f"<d:getcontentlength>{'9' * 5000}</d:getcontentlength><d:resourcetype/>"
+           "</d:prop></d:propstat></d:response></d:multistatus>").encode()
+    monkeypatch.setattr(drive, "TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(207, content=xml)))
+    st = drive.StockageWebDAV(URL, "syndic", MDP, DOSSIER)
+    assert st.taille("Factures/a.pdf") is None
+    assert st.lister_arbre() == {"Factures/a.pdf": None}
+
+
 # ---------------------------------------------------------------- réglages
 def test_brancher_le_drive(client, db, copro_a, syndic_a, token_a, serveur):
     avant = client.get("/api/drive", headers=auth(token_a)).json()

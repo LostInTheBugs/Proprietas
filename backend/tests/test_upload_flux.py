@@ -67,6 +67,16 @@ def test_depassement_pendant_la_copie_413_et_rien_sur_le_disque(client, token_a,
     assert _fichiers() == avant
 
 
+def test_content_length_invalide_refuse_proprement(client, token_a):
+    limite = f"Requête trop volumineuse (maximum {docs.settings.upload_max_mb:g} Mo)"
+    r = client.post("/api/documents", content=b"",
+                    headers={**auth(token_a), "Content-Length": "9" * 5000})
+    assert r.status_code == 413 and r.json()["detail"] == limite
+    r = client.post("/api/documents", content=b"",
+                    headers={**auth(token_a), "Content-Length": "abc"})
+    assert r.status_code == 400 and "Content-Length invalide" in r.json()["detail"]
+
+
 def test_content_length_trop_grand_refuse_avant_lecture(client, token_a, monkeypatch, lectures):
     monkeypatch.setattr(docs.settings, "upload_max_mb", 0.5)          # 0,5 Mo
     r = _envoyer(client, token_a, b"%PDF-" + b"x" * 3_000_000)                    # 3 Mo > 0,5 + marge 1 Mo

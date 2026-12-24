@@ -364,11 +364,17 @@ def _lignes_tableau(noeud: _Noeud) -> list[list[_Noeud]]:
 
 
 def _valeur_span(valeur: str | None) -> int:
-    """colspan/rowspan : seul un entier de 1 à 12 compte, toute autre valeur vaut 1."""
+    """colspan/rowspan : seul un entier de 1 à 12 compte, toute autre valeur vaut 1.
+
+    La longueur est bornée AVANT int() : sous Python 3.11, int("9" * 5000) lève
+    ValueError (« Exceeds the limit (4300 digits) for integer string conversion »).
+    Trois chiffres au plus : « 007 » vaut 7, « 0007 » vaut 1 (4 chiffres, refusé
+    comme toute valeur plus longue, vide, signée ou avec un espace interne).
+    """
     if valeur is None:
         return 1
     valeur = valeur.strip()
-    if not re.fullmatch(r"[0-9]+", valeur):
+    if not re.fullmatch(r"[0-9]{1,3}", valeur):
         return 1
     nombre = int(valeur)
     return nombre if 1 <= nombre <= MAX_COLONNES else 1
