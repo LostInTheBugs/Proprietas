@@ -261,9 +261,13 @@ export default function Comptes() {
                           </p>
                         </div>
                         <div className="text-right">
-                          <p className="font-bold tabular-nums text-slate-800">{fmtEUR(a.montant_total)}</p>
+                          <p className="font-bold tabular-nums text-slate-800">
+                            {fmtEUR(a.montant_total + (a.inclut_fonds_travaux ? a.fonds_travaux_montant : 0))}
+                          </p>
                           {a.inclut_fonds_travaux && (
-                            <p className="text-xs text-indigo-600">dont fonds travaux {fmtEUR(a.fonds_travaux_montant)}</p>
+                            <p className="text-xs text-indigo-600">
+                              {fmtEUR(a.montant_total)} + {fmtEUR(a.fonds_travaux_montant)} fonds de travaux = {fmtEUR(a.montant_total + a.fonds_travaux_montant)}
+                            </p>
                           )}
                           {isSyndic && (
                             <div className="mt-1 flex items-center justify-end gap-1">
@@ -762,7 +766,7 @@ function AppelEditModal({ appel, onClose, onSaved }: {
           <div className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm">
             <p className="text-xs text-slate-500">
               La somme des parts doit rester égale au montant total ({fmtEUR(Number(montant || 0))}) et celle
-              du fonds de travaux à sa part proportionnelle. Actuellement : {fmtEUR(totalParts)} + {fmtEUR(totalFtParts)} FT.
+              du fonds de travaux à sa part proportionnelle. Actuellement : {fmtEUR(totalParts)} + {fmtEUR(totalFtParts)} FT = {fmtEUR(totalParts + totalFtParts)}.
             </p>
             {parts.map((p, i) => (
               <div key={p.lot_id} className="grid grid-cols-3 items-end gap-2">
@@ -833,8 +837,9 @@ function RegenererAppelsModal({ exId, nbInitial, onClose, onSaved }: {
                 <tr className="border-b border-slate-100 text-left text-slate-500">
                   <th className="pb-1 font-medium">Nouvel appel</th>
                   <th className="pb-1 font-medium">Émission</th>
-                  <th className="pb-1 text-right font-medium">Montant</th>
-                  <th className="pb-1 text-right font-medium">dont FT</th>
+                  <th className="pb-1 text-right font-medium">Charges</th>
+                  <th className="pb-1 text-right font-medium">Fonds de travaux</th>
+                  <th className="pb-1 text-right font-medium">Total à payer</th>
                 </tr>
               </thead>
               <tbody>
@@ -844,12 +849,14 @@ function RegenererAppelsModal({ exId, nbInitial, onClose, onSaved }: {
                     <td className="py-1.5 text-slate-500">{fmtDate(a.date_emission)}</td>
                     <td className="py-1.5 text-right tabular-nums">{fmtEUR(a.montant_total)}</td>
                     <td className="py-1.5 text-right tabular-nums text-indigo-600">{fmtEUR(a.fonds_travaux_montant)}</td>
+                    <td className="py-1.5 text-right tabular-nums font-medium">{fmtEUR(a.montant_total + a.fonds_travaux_montant)}</td>
                   </tr>
                 ))}
                 <tr className="font-semibold text-slate-800">
                   <td className="pt-2" colSpan={2}>Total</td>
                   <td className="pt-2 text-right tabular-nums">{fmtEUR(apercu.total)}</td>
                   <td className="pt-2 text-right tabular-nums">{fmtEUR(apercu.fonds_travaux_total)}</td>
+                  <td className="pt-2 text-right tabular-nums">{fmtEUR(apercu.total + apercu.fonds_travaux_total)}</td>
                 </tr>
               </tbody>
             </table>
