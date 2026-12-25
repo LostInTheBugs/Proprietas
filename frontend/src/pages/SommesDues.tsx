@@ -54,6 +54,22 @@ function aujourdHui(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** Date proposée pour « Appeler les arriérés » : 1er janvier de l'année de l'échéance, ou le jour
+ * même si c'est postérieur (on n'émet pas dans le passé). */
+export function dateDefautArrieres(echeance: string | null, aujourdHuiIso: string = aujourdHui()): string {
+  const annee = echeance ? Number(echeance.slice(0, 4)) : 0;
+  if (!annee) return aujourdHuiIso;
+  const premier = `${annee}-01-01`;
+  return premier > aujourdHuiIso ? premier : aujourdHuiIso;
+}
+
+/** Une date d'émission n'est envoyée à l'aperçu que complète et plausible. */
+export function dateEmissionComplete(valeur: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(valeur)) return false;
+  const annee = Number(valeur.slice(0, 4));
+  return annee >= 2000 && annee <= 2100;
+}
+
 export default function SommesDues() {
   const { user } = useUser();
   const isSyndic = user?.role === "syndic";
@@ -80,7 +96,10 @@ export default function SommesDues() {
   const [rappels, setRappels] = useState<PlanReglementRappel[]>([]);
   const [apercu, setApercu] = useState<PlanReglementApercu | null>(null);
   const [apercuLigne, setApercuLigne] = useState<number | null>(null);
+  const [arrieresOuvert, setArrieresOuvert] = useState(false);
   const [arrieresApercu, setArrieresApercu] = useState<PlanReglementArrieres | null>(null);
+  const [arrieresErreur, setArrieresErreur] = useState("");
+  const [arrieresChargement, setArrieresChargement] = useState(false);
   const [dateArrieres, setDateArrieres] = useState(aujourdHui());
   const [exercices, setExercices] = useState<{ id: number; annee: number; cloture?: boolean }[]>([]);
   const [creditLigne, setCreditLigne] = useState<{ ligneId: number; lot: string; nom: string; credit: number } | null>(null);
@@ -270,40 +289,61 @@ export default function SommesDues() {
     }
   }
 
-  async function chargerApercuArrieres(dateEmission: string) {
-    if (!plan) return;
-    setBusy(true);
-    setError("");
-    try {
-      const a = await api.get<PlanReglementArrieres>(
-        `/plans-reglement/${plan.id}/arrieres/apercu?date_emission=${dateEmission}`);
-      setArrieresApercu(a);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Erreur");
-      setArrieresApercu(null);
-    } finally {
-      setBusy(false);
-    }
-  }
+  // Aperçu des arriérés : uniquement pour une date complète et plausible, 400 ms après la
+  // dernière frappe. Une erreur s'affiche DANS la modale et ne la ferme jamais.
+  useEffect(() => {
+    if (!arrieresOuvert || !plan) return;
+    setArrieresErreur("");
+    setArrieresApercu(null);
+    if (!dateEmissionComplete(dateArrieres)) { setArrieresChargement(false); return; }
+    let annule = false;
+    setArrieresChargement(true);
+    const minuteur = window.setTimeout(async () => {
+      try {
+        const a = await api.get<PlanReglementArrieres>(
+          `/plans-reglement/${plan.id}/arrieres/apercu?date_emission=${dateArrieres}`);
+        if (!annule) { setArrieresApercu(a); setArrieresErreur(""); }
+      } catch (e) {
+        if (!annule) {
+          setArrieresApercu(null);
+          setArrieresErreur(e instanceof Error ? e.message : "Erreur");
+        }
+      } finally {
+        if (!annule) setArrieresChargement(false);
+      }
+    }, 400);
+    return () => { annule = true; window.clearTimeout(minuteur); };
+  }, [arrieresOuvert, dateArrieres, plan?.id]);  // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function ouvrirArrieres() {
+  function ouvrirArrieres() {
     setMessage("");
-    await chargerApercuArrieres(dateArrieres);
+    setError("");
+    setArrieresErreur("");
+    setArrieresApercu(null);
+    setDateArrieres(dateDefautArrieres(plan?.echeance ?? null));
+    setArrieresOuvert(true);
   }
 
-  async function changerDateArrieres(dateEmission: string) {
+  function fermerArrieres() {
+    setArrieresOuvert(false);
+    setArrieresApercu(null);
+    setArrieresErreur("");
+    setArrieresChargement(false);
+  }
+
+  function changerDateArrieres(dateEmission: string) {
     setDateArrieres(dateEmission);
-    if (dateEmission) await chargerApercuArrieres(dateEmission);
   }
 
   async function appelerArrieres() {
-    if (!plan) return;
+    if (!plan || arrieresErreur || arrieresChargement || !arrieresApercu) return;
     setBusy(true);
-    setError("");
+    setArrieresErreur("");
     try {
       const res = await api.post<PlanReglementArrieres>(`/plans-reglement/${plan.id}/arrieres/appeler`, {
         date_emission: dateArrieres,
       });
+      setArrieresOuvert(false);
       setArrieresApercu(null);
       setMessage(
         res.appels_crees > 0
@@ -313,7 +353,7 @@ export default function SommesDues() {
       await load();
       await loadRappels(plan.id);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Erreur");
+      setArrieresErreur(e instanceof Error ? e.message : "Erreur");
     } finally {
       setBusy(false);
     }
@@ -745,62 +785,88 @@ export default function SommesDues() {
         )}
       </Modal>
 
-      <Modal open={arrieresApercu !== null} title="Appeler les arriérés constatés en AG"
-             onClose={() => setArrieresApercu(null)} wide>
-        {arrieresApercu && (
-          <div className="space-y-4 text-sm">
-            <div className="flex flex-wrap items-end gap-3">
-              <Input label="Date d'émission" type="date" value={dateArrieres}
-                     onChange={(e) => changerDateArrieres(e.target.value)}
-                     data-champ="date-emission-arrieres" className="w-44" />
-              <p className="pb-2 text-xs text-slate-500">
-                Exercice <b>{arrieresApercu.exercice_annee}</b> · un seul appel par copropriétaire débiteur,
-                à l'échéance du plan ({plan ? fmtDate(plan.echeance) : "—"}), sans cotisation au fonds de travaux.
-                Les lignes déjà appelées ou en crédit ne créent rien.
-              </p>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm" data-table="apercu-arrieres">
-                <thead>
-                  <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
-                    <th className="px-2 py-2 font-medium">Propriétaire</th>
-                    <th className="px-2 py-2 font-medium">Lot</th>
-                    <th className="px-2 py-2 text-right font-medium">Montant</th>
-                    <th className="px-2 py-2 font-medium">Échéance</th>
-                    <th className="px-2 py-2 font-medium">Appel</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {arrieresApercu.lignes.map((x) => (
-                    <tr key={x.ligne_id} data-apercu-arrieres={x.ligne_id} data-action={x.action}
-                        className="border-b border-slate-50 last:border-0">
-                      <td className="px-2 py-2 text-slate-700">{x.personne_nom}</td>
-                      <td className="px-2 py-2 text-slate-500">{x.lot_numero}</td>
-                      <td className="px-2 py-2 text-right tabular-nums">{fmtEUR(x.montant)}</td>
-                      <td className="px-2 py-2 text-slate-600">{x.echeance ? fmtDate(x.echeance) : "—"}</td>
-                      <td className="px-2 py-2">
-                        {x.action === "creer" && <Badge color="indigo">À appeler</Badge>}
-                        {x.action === "deja_appele" && <Badge color="green">{x.motif || "Déjà appelé"}</Badge>}
-                        {x.action === "credit" && <Badge color="slate">{x.motif || "Crédit : aucun appel"}</Badge>}
-                        {x.action === "nul" && <Badge color="slate">Montant nul</Badge>}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <p className="text-xs text-slate-500" data-total-arrieres={arrieresApercu.total}>
-              {arrieresApercu.nb_crees} appel(s) à créer · total {fmtEUR(arrieresApercu.total)}
+      <Modal open={arrieresOuvert} title="Appeler les arriérés constatés en AG"
+             onClose={fermerArrieres} wide>
+        <div className="space-y-4 text-sm">
+          <div className="flex flex-wrap items-end gap-3">
+            <Input label="Date d'émission" type="date" value={dateArrieres}
+                   onChange={(e) => changerDateArrieres(e.target.value)}
+                   data-champ="date-emission-arrieres" className="w-44" />
+            <p className="pb-2 text-xs text-slate-500">
+              {arrieresApercu
+                ? <>Exercice <b>{arrieresApercu.exercice_annee}</b> · un seul appel par copropriétaire débiteur,
+                  à l'échéance du plan ({plan ? fmtDate(plan.echeance) : "—"}), sans cotisation au fonds de travaux.
+                  Les lignes déjà appelées ou en crédit ne créent rien.</>
+                : <>Un seul appel par copropriétaire débiteur, à l'échéance du plan
+                  ({plan ? fmtDate(plan.echeance) : "—"}), sans cotisation au fonds de travaux.</>}
             </p>
-            <div className="flex justify-end gap-2">
-              <Button variant="secondary" onClick={() => setArrieresApercu(null)}>Annuler</Button>
-              <Button disabled={busy || arrieresApercu.nb_crees === 0} onClick={appelerArrieres}
-                      data-bouton="confirmer-arrieres">
-                Créer les appels
-              </Button>
-            </div>
           </div>
-        )}
+          {(() => {
+            const anneeDate = Number(dateArrieres.slice(0, 4));
+            const anneeEcheance = plan?.echeance ? Number(plan.echeance.slice(0, 4)) : null;
+            if (!dateEmissionComplete(dateArrieres) || !anneeEcheance || anneeDate === anneeEcheance) return null;
+            return (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800" data-avertissement-arrieres>
+                Les appels iront dans l'exercice {anneeDate} et n'apparaîtront pas dans l'échéancier {anneeEcheance}.
+              </p>
+            );
+          })()}
+          {arrieresErreur && (
+            <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" data-erreur-arrieres>
+              {arrieresErreur}
+            </p>
+          )}
+          {!arrieresApercu && !arrieresErreur && (
+            <p className="text-xs text-slate-500" data-chargement-arrieres>
+              {arrieresChargement ? "Calcul de l'aperçu…" : "Saisissez une date d'émission complète."}
+            </p>
+          )}
+          {arrieresApercu && (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm" data-table="apercu-arrieres">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
+                      <th className="px-2 py-2 font-medium">Propriétaire</th>
+                      <th className="px-2 py-2 font-medium">Lot</th>
+                      <th className="px-2 py-2 text-right font-medium">Montant</th>
+                      <th className="px-2 py-2 font-medium">Échéance</th>
+                      <th className="px-2 py-2 font-medium">Appel</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {arrieresApercu.lignes.map((x) => (
+                      <tr key={x.ligne_id} data-apercu-arrieres={x.ligne_id} data-action={x.action}
+                          className="border-b border-slate-50 last:border-0">
+                        <td className="px-2 py-2 text-slate-700">{x.personne_nom}</td>
+                        <td className="px-2 py-2 text-slate-500">{x.lot_numero}</td>
+                        <td className="px-2 py-2 text-right tabular-nums">{fmtEUR(x.montant)}</td>
+                        <td className="px-2 py-2 text-slate-600">{x.echeance ? fmtDate(x.echeance) : "—"}</td>
+                        <td className="px-2 py-2">
+                          {x.action === "creer" && <Badge color="indigo">À appeler</Badge>}
+                          {x.action === "deja_appele" && <Badge color="green">{x.motif || "Déjà appelé"}</Badge>}
+                          {x.action === "credit" && <Badge color="slate">{x.motif || "Crédit : aucun appel"}</Badge>}
+                          {x.action === "nul" && <Badge color="slate">Montant nul</Badge>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-xs text-slate-500" data-total-arrieres={arrieresApercu.total}>
+                {arrieresApercu.nb_crees} appel(s) à créer · total {fmtEUR(arrieresApercu.total)}
+              </p>
+            </>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={fermerArrieres}>Annuler</Button>
+            <Button disabled={busy || arrieresChargement || !!arrieresErreur || !arrieresApercu
+                              || arrieresApercu.nb_crees === 0}
+                    onClick={appelerArrieres} data-bouton="confirmer-arrieres">
+              Créer les appels
+            </Button>
+          </div>
+        </div>
       </Modal>
 
       <Modal open={apercu !== null} title="Aperçu du rappel avant envoi" onClose={() => setApercu(null)} wide>
