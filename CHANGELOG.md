@@ -1,5 +1,6 @@
-## À venir
+## 2026.12.031 — 2026-12-25
 
+- Test de création d'AG annuelle en sondage : l'attendu du modèle de résolutions types se calcule sur la date de l'AG (premier jour proposé au sondage) et non sur le jour d'exécution du test ; il n'échoue plus entre le 25 et le 31 décembre, quand les plages J+7 à J+9 tombent sur l'année suivante.
 - Confidentialité des comptes par lot : un copropriétaire ne reçoit plus les comptes d'un autre lot. Côté serveur, les routes `/api/lots`, `/api/lots/soldes`, `/api/exercices/{id}/appels` (seules ses parts ; le total collectif de l'appel et le montant du fonds de travaux sont masqués pour lui), `/api/exercices/{id}/mouvements` (ses encaissements et les dépenses collectives), `/api/export/quittances/{id}` (seulement ses quittances ; le lot d'un autre répond 404) et `/api/consolide` (encaissé, impayés, solde et fonds de travaux masqués) sont filtrées sur ses lots. Les relances (`/api/relances` et `/api/relances/historique`), l'export du registre des copropriétés, le grand livre CSV et les PDF du compte de gestion et du rapport annuel (détail par lot et impayés nominatifs) sont réservés au syndic ; les boutons correspondants sont masqués aux copropriétaires, et l'écran des appels affiche « Ma part » à la place du total. Les annexes comptables, agrégées, restent accessibles.
 
 ## 2026.12.030 — 2026-12-24
