@@ -74,11 +74,11 @@ class Copropriete(Base):
     # Transparence des comptes (tâche 150) : « prive » (défaut : chacun ne voit que ses propres
     # comptes) ou « partage » (un tableau « Situation de tous les copropriétaires », montants seuls).
     transparence_comptes = Column(String, nullable=False, default="prive", server_default="prive")
-    # Appels de provisions (tâche 151) : jour d'échéance dans le mois (1 à 28, défaut 5), délai
-    # d'émission en jours avant le début de période (défaut 30 : janvier émis en décembre N−1),
+    # Appels de provisions (tâche 151) : jour d'échéance dans le mois (1 à 28, défaut 5), émission
+    # le 1er du mois N mois avant le début de période (0 à 3, défaut 1 : janvier émis le 01/12/N−1),
     # nombre d'appels par an proposé par défaut (1, 2, 4 ou 12).
     appel_jour_echeance = Column(Integer, nullable=False, default=5, server_default=text("5"))
-    appel_delai_emission = Column(Integer, nullable=False, default=30, server_default=text("30"))
+    appel_mois_avance = Column(Integer, nullable=False, default=1, server_default=text("1"))
     appel_nb_defaut = Column(Integer, nullable=False, default=4, server_default=text("4"))
     notes = Column(String, default="")
 

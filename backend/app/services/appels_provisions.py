@@ -7,11 +7,11 @@ parts « fonds de travaux » vaut exactement la cotisation de l'exercice, arrond
 
 Dates des appels (tâche 151) : une mensualité paie les charges DU mois. Pour l'appel i sur nb, le début de
 période est le 1er du mois (1 + 12·i/nb) de N ; l'échéance tombe le « jour d'échéance » réglé
-(`coproprietes.appel_jour_echeance`, 1 à 28, défaut 5) de ce mois, et l'émission a lieu
-`coproprietes.appel_delai_emission` jours avant ce début (défaut 30 : l'appel de janvier N est émis en
-décembre N−1 et reste rattaché à l'exercice N).
+(`coproprietes.appel_jour_echeance`, 1 à 28, défaut 5) de ce mois, et l'émission a lieu le 1er du mois
+`coproprietes.appel_mois_avance` mois avant ce début (0 à 3, défaut 1 : l'appel de janvier N est émis
+le 01/12/N−1 et reste rattaché à l'exercice N).
 """
-from datetime import date, timedelta
+from datetime import date
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -25,7 +25,7 @@ from app.services.fonds_travaux import cotisation_fonds_travaux, parts_par_appel
 
 MAX_APPELS = 12
 JOUR_ECHEANCE_DEFAUT = 5
-DELAI_EMISSION_DEFAUT = 30
+MOIS_AVANCE_DEFAUT = 1
 NB_APPELS_DEFAUT = 4
 MOIS_FR = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
            "septembre", "octobre", "novembre", "décembre")
@@ -36,17 +36,23 @@ def debut_periode(annee: int, i: int, nb: int) -> date:
     return date(annee, 1 + (12 * i) // nb, 1)
 
 
+def premier_du_mois_decale(d: date, mois: int) -> date:
+    """1er du mois, `mois` mois avant le mois de `d`."""
+    total = d.year * 12 + (d.month - 1) - int(mois)
+    return date(total // 12, total % 12 + 1, 1)
+
+
 def dates_appel(annee: int, i: int, nb: int, jour_echeance: int = JOUR_ECHEANCE_DEFAUT,
-                delai_emission: int = DELAI_EMISSION_DEFAUT) -> tuple[date, date]:
+                mois_avance: int = MOIS_AVANCE_DEFAUT) -> tuple[date, date]:
     """Dates (émission, échéance) du i-ème appel sur nb.
 
-    Échéance = jour réglé (1 à 28) du mois de début de période ; émission = début de période moins
-    `delai_emission` jours — l'appel de janvier N part donc en décembre N−1.
+    Échéance = jour réglé (1 à 28) du mois de début de période ; émission = 1er du mois,
+    `mois_avance` mois avant ce début (0 à 3) — l'appel de janvier N part donc le 01/12/N−1 par défaut.
     """
     debut = debut_periode(annee, i, nb)
     jour = min(max(int(jour_echeance), 1), 28)
     echeance = date(debut.year, debut.month, jour)
-    emission = debut - timedelta(days=max(int(delai_emission), 0))
+    emission = premier_du_mois_decale(debut, min(max(int(mois_avance), 0), 3))
     return emission, echeance
 
 
@@ -85,14 +91,14 @@ def preparer(db: Session, copro, ex, nb_appels: int | None = None,
         raise HTTPException(422, f"Aucune ligne de budget pour {ex.annee} : ajoutez le budget avec "
                                  "\"+ Ligne budget\". Un appel de fonds saisi à la main ne compte pas comme budget.")
     jour = int(copro.appel_jour_echeance or JOUR_ECHEANCE_DEFAUT)
-    delai = (copro.appel_delai_emission if copro.appel_delai_emission is not None
-             else DELAI_EMISSION_DEFAUT)
+    mois_avance = (copro.appel_mois_avance if copro.appel_mois_avance is not None
+                   else MOIS_AVANCE_DEFAUT)
     cotisation = cotisation_fonds_travaux(copro, ex, base=budget)
     parts_budget = parts_par_appel(budget, nb)
     parts_fonds = parts_par_appel(cotisation, nb)
     specs: list[dict] = []
     for i in range(nb):
-        emission, echeance = dates_appel(ex.annee, i, nb, jour, delai)
+        emission, echeance = dates_appel(ex.annee, i, nb, jour, mois_avance)
         charges = cles.repartir_selon_budget(db, copro.id, ex.id, parts_budget[i])
         fonds = ({p["lot"].id: p["montant_charges"] for p in repartir_par_tantiemes(parts_fonds[i], lots)}
                  if parts_fonds[i] > 0 else {})

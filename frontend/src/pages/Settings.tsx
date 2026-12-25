@@ -200,7 +200,7 @@ export default function Settings() {
     try {
       const updated = await api.put<Copro>("/copro", {
         appel_jour_echeance: copro.appel_jour_echeance ?? 5,
-        appel_delai_emission: copro.appel_delai_emission ?? 30,
+        appel_mois_avance: copro.appel_mois_avance ?? 1,
         appel_nb_defaut: copro.appel_nb_defaut ?? 4,
       });
       setCopro(updated);
@@ -506,9 +506,9 @@ export default function Settings() {
             <Input label="Jour d'échéance du mois (1 à 28)" type="number" min={1} max={28}
               value={copro.appel_jour_echeance ?? 5}
               onChange={(e) => setCopro({ ...copro, appel_jour_echeance: Number(e.target.value) })} />
-            <Input label="Émission : jours avant le début de période" type="number" min={0} max={365}
-              value={copro.appel_delai_emission ?? 30}
-              onChange={(e) => setCopro({ ...copro, appel_delai_emission: Number(e.target.value) })} />
+            <Input label="Émission : le 1er du mois, N mois avant la période" type="number" min={0} max={3}
+              value={copro.appel_mois_avance ?? 1}
+              onChange={(e) => setCopro({ ...copro, appel_mois_avance: Number(e.target.value) })} />
           </div>
           <Select label="Nombre d'appels par an par défaut"
             value={String(copro.appel_nb_defaut ?? 4)}
@@ -519,11 +519,11 @@ export default function Settings() {
             <option value="12">12 appels par an (mensuel)</option>
           </Select>
           <p className="text-xs leading-relaxed text-slate-500">
-            Une mensualité paie les charges DU mois : l'appel est émis avant le début de la période
-            (par défaut 30 jours avant — l'appel de janvier 2027 est donc émis début décembre 2026) et
-            payable le jour d'échéance réglé du mois de la période (par défaut le 5). Le nombre d'appels
-            pré-remplit la régénération des appels et sert de valeur par défaut à la génération ; les
-            appels déjà générés gardent leurs dates.
+            Une mensualité paie les charges DU mois : l'appel est émis le 1er du mois, N mois avant le
+            début de la période (par défaut 1 mois avant — l'appel de janvier 2027 est donc émis le
+            01/12/2026) et payable le jour d'échéance réglé du premier mois de la période (par défaut le 5).
+            Le nombre d'appels pré-remplit la régénération des appels et sert de valeur par défaut à la
+            génération ; les appels déjà générés gardent leurs dates.
           </p>
           <Button onClick={saveAppels}>Enregistrer</Button>
         </div>
