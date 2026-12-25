@@ -507,7 +507,7 @@ def _controler_regeneration(db: Session, ex: Exercice) -> list[AppelFonds]:
 
 
 @router.get("/exercices/{exercice_id}/appels/regeneration/apercu")
-def apercu_regeneration_appels(exercice_id: int, nb_appels: int = 4, db: Session = Depends(get_db),
+def apercu_regeneration_appels(exercice_id: int, nb_appels: int | None = None, db: Session = Depends(get_db),
                                user: User = Depends(require_syndic)):
     """Aperçu des montants que la régénération créerait, sans rien modifier."""
     copro = get_or_create_copro(db, user)

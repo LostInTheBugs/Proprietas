@@ -307,7 +307,7 @@ def test_regeneration_apercu_execution_et_refus_paiement(client, db, copro_a, to
     assert len(nouveaux) == 2
     assert sum(a["montant_total"] for a in nouveaux) == 2400.0
     assert sum(a["fonds_travaux_montant"] for a in nouveaux) == 120.0
-    assert {a["libelle"] for a in nouveaux} == {"Provisions 2027 — appel 1/2", "Provisions 2027 — appel 2/2"}
+    assert {a["libelle"] for a in nouveaux} == {"Provisions 2027 — S1 (1/2)", "Provisions 2027 — S2 (2/2)"}
     assert not (anciens_libelles & {a["libelle"] for a in nouveaux})
     db.expire_all()
     assert db.query(AppelFonds).filter(AppelFonds.exercice_id == ex["id"]).count() == 2

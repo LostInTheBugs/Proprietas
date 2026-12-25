@@ -251,6 +251,20 @@ class CoproOut(BaseModel):
     relance_minimum: float = 0.0
     taux_legal_retard: float = 0.0  # intérêts de retard de recouvrement (%)
     transparence_comptes: str = "prive"   # "prive" (défaut) | "partage" (tâche 150)
+    # Appels de provisions (tâche 151) : échéance le jour réglé du mois (1-28), émission le 1er du
+    # mois `appel_mois_avance` mois avant le début de période (0-3, défaut 1), nombre d'appels par an.
+    appel_jour_echeance: int = 5
+    appel_mois_avance: int = 1
+    appel_nb_defaut: int = 4
+
+    @field_validator("appel_jour_echeance", "appel_mois_avance", "appel_nb_defaut", mode="before")
+    @classmethod
+    def _appels_defauts(cls, v, info):
+        """Colonnes ajoutées par ALTER TABLE : NULL sur les lignes existantes."""
+        if v is None:
+            return {"appel_jour_echeance": 5, "appel_mois_avance": 1,
+                    "appel_nb_defaut": 4}[info.field_name]
+        return v
 
     @field_validator("transparence_comptes", mode="before")
     @classmethod
@@ -322,6 +336,9 @@ class CoproUpdate(BaseModel):
     verrouillage_seuil_definitif: Optional[int] = Field(None, ge=0, le=1000)   # 0 : jamais
     verrouillage_avec_2fa: Optional[bool] = None
     transparence_comptes: Optional[str] = None
+    appel_jour_echeance: Optional[int] = Field(None, ge=1, le=28)
+    appel_mois_avance: Optional[int] = Field(None, ge=0, le=3)
+    appel_nb_defaut: Optional[int] = None   # 1, 2, 4 ou 12 (validé ci-dessous)
     notes: Optional[str] = None
     # Serveur Jitsi des réunions en ligne : https://…, ou vide (serveur de l'instance).
     jitsi_url: Optional[str] = None
@@ -341,6 +358,13 @@ class CoproUpdate(BaseModel):
     def _valider_totp_policy(cls, v):
         if v is not None and v not in ("off", "syndic", "all"):
             raise ValueError("politique 2FA invalide (off | syndic | all)")
+        return v
+
+    @field_validator("appel_nb_defaut")
+    @classmethod
+    def _valider_nb_appels_defaut(cls, v):
+        if v is not None and v not in (1, 2, 4, 12):
+            raise ValueError("Nombre d'appels par an par défaut : 1, 2, 4 ou 12.")
         return v
 
 
@@ -500,7 +524,8 @@ class ExerciceOut(BaseModel):
 
 # ---------- Appels de fonds ----------
 class GenerationAppelsIn(BaseModel):
-    nb_appels: int = 4                # appels de provisions de l'exercice (4 trimestres par défaut)
+    # None : le nombre réglé pour la copropriété (appel_nb_defaut : 1, 2, 4 ou 12, défaut 4).
+    nb_appels: Optional[int] = None
 
 
 class AppelIn(BaseModel):
