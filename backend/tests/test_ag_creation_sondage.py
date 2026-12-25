@@ -71,21 +71,32 @@ def _libelles_precoches(client, token, jour: date) -> list[str]:
 
 
 # ------------------------------------------------------------------ la séquence du formulaire
-def test_creation_ag_sondage_annuelle_comme_le_front(client, db, copro_a, syndic_a, token_a):
+@pytest.mark.parametrize("jour", [date(2026, 12, 25), date(2026, 6, 15)])
+def test_creation_ag_sondage_annuelle_comme_le_front(client, db, copro_a, syndic_a, token_a, jour):
     """Créer une AG annuelle en sondage, puis ses résolutions types : le parcours du bouton « Créer ».
 
     Avant correction, la 3e requête répond 422 « La date de l'AG n'est pas fixée : validez un début du
     sondage avant de continuer. » et le syndic voit ce message alors qu'il n'a rien demandé de tel.
+
+    Le modèle de résolutions types suit la date de l'AG (premier jour proposé au sondage), pas le jour
+    d'ouverture du formulaire : entre le 25 et le 31 décembre, les plages J+7 à J+9 tombent l'année
+    suivante et les libellés portent les exercices de cette année-là. Attendu calculé sur `jour_ag`.
     """
-    codes = _codes_precoches(client, token_a, JOUR)          # 1. le modèle affiché, pré-coché
+    propositions = [
+        {"date": str(jour + timedelta(days=7)), "heure_debut": "16:00", "heure_fin": "19:00"},
+        {"date": str(jour + timedelta(days=8)), "heure_debut": "17:00", "heure_fin": "20:00"},
+        {"date": str(jour + timedelta(days=9)), "heure_debut": "18:00", "heure_fin": "21:00"},
+    ]
+    jour_ag = min(date.fromisoformat(p["date"]) for p in propositions)
+    codes = _codes_precoches(client, token_a, jour_ag)       # 1. le modèle de l'AG, pré-coché
     assert codes, "le modèle annuel doit proposer au moins une résolution pré-cochée"
 
-    ag = _creer_sondage(client, token_a)                     # 2. POST /api/ag
+    ag = _creer_sondage(client, token_a, propositions=propositions)   # 2. POST /api/ag
     assert ag["date"] is None and ag["mode_date"] == "sondage" and ag["statut"] == "projet"
 
     r = client.post(f"/api/ag/{ag['id']}/resolutions-types", json={"codes": codes}, headers=auth(token_a))
     assert r.status_code == 200, r.text                       # 3. POST /api/ag/{id}/resolutions-types
-    assert [x["libelle"] for x in r.json()] == _libelles_precoches(client, token_a, JOUR)   # ordre du modèle
+    assert [x["libelle"] for x in r.json()] == _libelles_precoches(client, token_a, jour_ag)   # ordre du modèle
 
     liste = client.get("/api/ag", headers=auth(token_a))      # 4. rechargement de la page
     assert liste.status_code == 200
