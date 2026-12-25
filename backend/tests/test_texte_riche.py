@@ -5,7 +5,6 @@ Un texte historique en clair est converti à la volée (ligne vide = paragraphe,
 simple = <br/>). Le PV reportlab rend les listes avec des puces et les numéros.
 """
 import re
-import time
 import tracemalloc
 from io import BytesIO
 
@@ -272,25 +271,22 @@ def _tableau(lignes: int, colonnes: int) -> str:
         + "</tbody></table>")
 
 
-def test_tableau_adversarial_refuse_en_moins_d_une_seconde():
-    """Une ligne de 5 000 cellules colspan=12 puis 5 000 lignes : refus immédiat, sans explosion."""
+def test_tableau_adversarial_refuse_avant_de_construire_la_grille():
+    """Une ligne de 5 000 cellules colspan=12 puis 5 000 lignes : refus sans explosion."""
     html = ("<table><tbody><tr>" + "".join('<td colspan="12">x</td>' for _ in range(5000))
             + "</tr>" + "".join("<tr><td>y</td></tr>" for _ in range(5000)) + "</tbody></table>")
-    debut = time.perf_counter()
+    stats: dict[str, int] = {}
     with pytest.raises(TableauTropGrand):
-        nettoyer_texte_riche(html)
-    duree = time.perf_counter() - debut
-    # Pic memoire mesure a part : tracemalloc ralentit le parseur et fausserait le chronometre.
+        nettoyer_texte_riche(html, stats=stats)
+    # Bornes déterministes, indépendantes de la charge : aucune horloge murale.
     tracemalloc.start()
     with pytest.raises(TableauTropGrand):
         nettoyer_texte_riche(html)
     _courant, pic = tracemalloc.get_traced_memory()
     tracemalloc.stop()
-    print(f"adversarial: duree={duree:.4f}s pic={pic / 1024 / 1024:.2f} Mo")
-    # Borne large (5 s) : sous la charge de la suite complète, ce test dépassait 1 s sans aucune
-    # régression. Le vrai garde-fou est la mémoire, déterministe et indépendante de la charge :
-    # une grille lignes × colonnes construite avant contrôle exploserait à ~1 Go (18,7 s mesurés).
-    assert duree < 5.0, f"{duree:.3f} s pour un tableau adversarial"
+    print(f"adversarial: cellules={stats.get('cellules', 0)} pic={pic / 1024 / 1024:.2f} Mo")
+    # Le refus doit arriver avant de construire la grille complète 50 × 12.
+    assert stats.get("cellules", 0) < 50 * 12, f"{stats} cellules allouées"
     assert pic < 20 * 1024 * 1024, f"pic memoire {pic / 1024 / 1024:.1f} Mo"
 
 
@@ -309,9 +305,11 @@ def test_rowspan_qui_cree_la_51e_ligne_refuse():
 
 
 def test_tableau_50x12_accepte():
-    propre = nettoyer_texte_riche(_tableau(50, 12))
+    stats: dict[str, int] = {}
+    propre = nettoyer_texte_riche(_tableau(50, 12), stats=stats)
     assert propre.count("<tr>") == 50
     assert propre.count("<td>") == 600
+    assert stats["cellules"] == 600
 
 
 def test_plus_de_20_tableaux_refuse():

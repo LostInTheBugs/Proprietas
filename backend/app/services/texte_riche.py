@@ -380,7 +380,7 @@ def _valeur_span(valeur: str | None) -> int:
     return nombre if 1 <= nombre <= MAX_COLONNES else 1
 
 
-def _defusionner_tableau(table: _Noeud) -> None:
+def _defusionner_tableau(table: _Noeud, stats: dict | None = None) -> None:
     """Défusionne colspan/rowspan sur la grille, puis complète le tableau en rectangle.
 
     Chaque cellule fusionnée garde son contenu dans la cellule d'origine ; les autres cases de
@@ -417,6 +417,8 @@ def _defusionner_tableau(table: _Noeud) -> None:
                 raise TableauTropGrand(_message_trop_grand(lignes=i + cellule.rowspan))
             for dr in range(cellule.rowspan):
                 for dc in range(cellule.colspan):
+                    if stats is not None:
+                        stats["cellules"] = stats.get("cellules", 0) + 1
                     if dr == 0 and dc == 0:
                         grille[(i, colonne)] = cellule
                     else:
@@ -470,7 +472,8 @@ def _ajouter_ligne(lignes: list, section: _Noeud | None, ligne: _Noeud) -> None:
     lignes.append((section, ligne))
 
 
-def _defusionner_tableaux(noeud: _Noeud, compteur: list[int] | None = None) -> None:
+def _defusionner_tableaux(noeud: _Noeud, compteur: list[int] | None = None,
+                          stats: dict | None = None) -> None:
     if compteur is None:
         compteur = [0]
     for enfant in noeud.enfants:
@@ -480,8 +483,8 @@ def _defusionner_tableaux(noeud: _Noeud, compteur: list[int] | None = None) -> N
             compteur[0] += 1
             if compteur[0] > MAX_TABLEAUX:
                 raise TableauTropGrand(_message_trop_de_tableaux())
-            _defusionner_tableau(enfant)
-        _defusionner_tableaux(enfant, compteur)
+            _defusionner_tableau(enfant, stats)
+        _defusionner_tableaux(enfant, compteur, stats)
 
 
 def _verifier_taille(noeud: _Noeud, compteur: list[int] | None = None) -> None:
@@ -502,8 +505,12 @@ def _verifier_taille(noeud: _Noeud, compteur: list[int] | None = None) -> None:
         _verifier_taille(enfant, compteur)
 
 
-def nettoyer_texte_riche(texte: str | None) -> str:
-    """HTML limité aux balises autorisées ; texte en clair converti en paragraphes."""
+def nettoyer_texte_riche(texte: str | None, stats: dict | None = None) -> str:
+    """HTML limité aux balises autorisées ; texte en clair converti en paragraphes.
+
+    `stats` (facultatif) reçoit le nombre de cellules allouées dans les grilles : borne
+    déterministe pour prouver qu'un tableau démesuré est refusé avant toute construction.
+    """
     if not texte or not texte.strip():
         return ""
     extracteur = _Extracteur()
@@ -511,7 +518,7 @@ def nettoyer_texte_riche(texte: str | None) -> str:
     extracteur.close()
     if not extracteur.balise_vue:
         return _depuis_texte_brut(texte)
-    _defusionner_tableaux(extracteur.racine)
+    _defusionner_tableaux(extracteur.racine, stats=stats)
     _verifier_taille(extracteur.racine)
     sortie = _enfants_serialises(extracteur.racine).strip()
     # Un éditeur vide produit <p></p> : paragraphe sans contenu à retirer.

@@ -550,6 +550,9 @@ def creer_plan(db: Session, copro: Copropriete, data, user: User) -> PlanRegleme
 
 def _exercice_emission(db: Session, copro: Copropriete, date_emission: date) -> Exercice:
     """Exercice qui contient la date d'émission : il doit exister, être ouvert et non approuvé."""
+    if not 2000 <= date_emission.year <= 2100:
+        raise HTTPException(422, "Date d'émission invalide : l'année doit être comprise "
+                                 "entre 2000 et 2100.")
     ex = (db.query(Exercice)
           .filter(Exercice.copropriete_id == copro.id, Exercice.annee == date_emission.year).first())
     if ex is None:
