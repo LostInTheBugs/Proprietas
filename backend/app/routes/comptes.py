@@ -1,5 +1,6 @@
 from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_syndic
@@ -33,6 +34,12 @@ router = APIRouter(prefix="/api", tags=["comptes"])
 
 def get_exercice(db: Session, exercice_id: int, copro) -> Exercice:
     return get_owned(db, Exercice, exercice_id, copro, label="Exercice")
+
+
+def _lots_du_coproprietaire(db: Session, copro, user: User) -> set[int]:
+    """Lots (annexes comprises, même propriétaire) dont ce copropriétaire est propriétaire."""
+    return {lot_id for (lot_id,) in db.query(Lot.id).filter(
+        Lot.copropriete_id == copro.id, Lot.proprietaire_id == user.id)}
 
 
 # ---------- Exercices ----------
@@ -210,10 +217,14 @@ def _resume_appel(appel: AppelFonds, parts=None) -> str:
 
 @router.get("/exercices/{exercice_id}/appels", response_model=list[AppelOut])
 def list_appels(exercice_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Appels de l'exercice ; un copropriétaire ne reçoit que ses parts, sans total collectif."""
     copro = get_or_create_copro(db, user)
     ex = get_exercice(db, exercice_id, copro)
     appels = db.query(AppelFonds).filter(AppelFonds.exercice_id == ex.id).order_by(AppelFonds.date_emission).all()
-    return [_appel_out(db, a) for a in appels]
+    if user.role == "syndic":
+        return [_appel_out(db, a) for a in appels]
+    lots_visibles = _lots_du_coproprietaire(db, copro, user)
+    return [_appel_out(db, a, lots_visibles) for a in appels]
 
 
 @router.post("/exercices/{exercice_id}/appels", response_model=AppelOut)
@@ -279,9 +290,12 @@ def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db),
     return _appel_out(db, appel)
 
 
-def _appel_out(db: Session, a: AppelFonds) -> AppelOut:
+def _appel_out(db: Session, a: AppelFonds, lots_visibles: set[int] | None = None) -> AppelOut:
+    """Un appel ; pour un copropriétaire (lots_visibles), seules ses parts sortent et les totaux sont masqués."""
     parts = []
     for p in a.parts:
+        if lots_visibles is not None and p.lot_id not in lots_visibles:
+            continue
         lot = db.query(Lot).filter(Lot.id == p.lot_id).first()
         # Rattachement à l'ensemble : le lot principal n'est retenu que s'il appartient à la MÊME
         # copropriété que le lot (isolation ; même règle que services/ensembles.principal).
@@ -307,12 +321,14 @@ def _appel_out(db: Session, a: AppelFonds) -> AppelOut:
             montant_charges=p.montant_charges,
             montant_fonds_travaux=p.montant_fonds_travaux,
         ))
-    paye, nb_mouvements = _etat_mouvements(db, a.id)
+    paye, nb_mouvements = (0, 0) if lots_visibles is not None else _etat_mouvements(db, a.id)
     return AppelOut(
         id=a.id, exercice_id=a.exercice_id, libelle=a.libelle,
         date_emission=a.date_emission, date_echeance=a.date_echeance,
-        montant_total=a.montant_total, inclut_fonds_travaux=a.inclut_fonds_travaux,
-        fonds_travaux_montant=a.fonds_travaux_montant, cle_id=a.cle_id, nature=a.nature or "provisions",
+        montant_total=None if lots_visibles is not None else a.montant_total,
+        inclut_fonds_travaux=a.inclut_fonds_travaux,
+        fonds_travaux_montant=None if lots_visibles is not None else a.fonds_travaux_montant,
+        cle_id=a.cle_id, nature=a.nature or "provisions",
         paye=paye > 0, nb_mouvements=nb_mouvements, parts=parts,
     )
 
@@ -553,9 +569,18 @@ def creer_regularisation(exercice_id: int, data: RegularisationIn, request: Requ
 
 @router.get("/exercices/{exercice_id}/mouvements", response_model=list[MouvementOut])
 def list_mouvements(exercice_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Mouvements de l'exercice ; un copropriétaire voit ses encaissements et les dépenses collectives."""
     copro = get_or_create_copro(db, user)
     ex = get_exercice(db, exercice_id, copro)
-    return db.query(Mouvement).filter(Mouvement.exercice_id == ex.id).order_by(Mouvement.date.desc(), Mouvement.id.desc()).all()
+    q = db.query(Mouvement).filter(Mouvement.exercice_id == ex.id)
+    if user.role != "syndic":
+        lots_visibles = _lots_du_coproprietaire(db, copro, user)
+        q = q.filter(or_(
+            and_(Mouvement.type == "depense",
+                 or_(Mouvement.lot_id.is_(None), Mouvement.lot_id.in_(lots_visibles))),
+            and_(Mouvement.type == "encaissement", Mouvement.lot_id.in_(lots_visibles)),
+        ))
+    return q.order_by(Mouvement.date.desc(), Mouvement.id.desc()).all()
 
 
 TYPES_MOUVEMENT = ("encaissement", "depense")

@@ -44,8 +44,8 @@ def _etat_lots(db: Session, copro: Copropriete) -> list[dict]:
 
 
 @router.get("", response_model=list[RelanceLotOut])
-def liste_etat(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """État des impayés par lot (tous les lots, avec leur solde)."""
+def liste_etat(db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+    """État des impayés par lot (syndic seul : soldes nominatifs de tous les lots)."""
     copro = get_or_create_copro(db, user)
     out = []
     for e in _etat_lots(db, copro):
@@ -168,8 +168,8 @@ def prochaine(db: Session = Depends(get_db), user: User = Depends(get_current_us
 
 
 @router.get("/historique", response_model=list[RelanceOut])
-def historique(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    """Dernières relances envoyées."""
+def historique(db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+    """Dernières relances envoyées (syndic seul : destinataires et montants dus)."""
     copro = get_or_create_copro(db, user)
     relances = db.query(Relance).join(Lot).filter(
         Lot.copropriete_id == copro.id,

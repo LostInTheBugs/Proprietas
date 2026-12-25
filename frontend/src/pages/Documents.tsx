@@ -204,12 +204,14 @@ export default function Documents() {
             Contrats, assurances, factures, devis, diagnostics, PV d'AG… rangés en dossiers.
           </p>
         </div>
-        <a
-          href={`/api/export/registre`}
-          className="rounded-lg bg-white px-3 py-2 text-sm font-medium text-indigo-600 shadow-sm ring-1 ring-slate-200 hover:bg-indigo-50"
-        >
-          Export registre des copropriétés ↓
-        </a>
+        {isSyndic && (
+          <a
+            href={`/api/export/registre`}
+            className="rounded-lg bg-white px-3 py-2 text-sm font-medium text-indigo-600 shadow-sm ring-1 ring-slate-200 hover:bg-indigo-50"
+          >
+            Export registre des copropriétés ↓
+          </a>
+        )}
       </div>
 
       {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}

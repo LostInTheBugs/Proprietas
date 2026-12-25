@@ -10,12 +10,12 @@ interface Immeuble {
   principale: boolean;
   lots: number;
   budget: number;
-  encaisse: number;
+  encaisse: number | null;
   depense: number;
-  solde: number;
-  impayes: number;
-  nb_lots_retard: number;
-  ft_encours: number;
+  solde: number | null;
+  impayes: number | null;
+  nb_lots_retard: number | null;
+  ft_encours: number | null;
   relance_auto: boolean;
   prochaine_ag: string | null;
   prochaine_ag_heure: string;
@@ -37,17 +37,17 @@ interface Consolide {
     immeubles: number;
     lots: number;
     budget: number;
-    encaisse: number;
+    encaisse: number | null;
     depense: number;
-    solde: number;
-    impayes: number;
-    ft_encours: number;
+    solde: number | null;
+    impayes: number | null;
+    ft_encours: number | null;
   };
   ags_prochaines: AgProchaine[];
 }
 
-const EUR = (v: number) =>
-  `${v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
+const EUR = (v: number | null) =>
+  v == null ? "—" : `${v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
 
 const MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
 const fmtDate = (iso: string) => {
@@ -101,7 +101,7 @@ export default function Consolide() {
           <p className="text-xs text-slate-400">solde de caisse : {EUR(t.solde)}</p>
         </Card>
         <Card title="Impayés">
-          <p className={`text-lg font-bold ${t.impayes > 0.005 ? "text-amber-600" : "text-slate-800"}`}>
+          <p className={`text-lg font-bold ${(t.impayes ?? 0) > 0.005 ? "text-amber-600" : "text-slate-800"}`}>
             {EUR(t.impayes)}
           </p>
           <p className="text-xs text-slate-400">à relancer</p>
@@ -138,10 +138,10 @@ export default function Consolide() {
                   <td className="px-3 py-2.5 text-right text-emerald-600">{EUR(i.encaisse)}</td>
                   <td className="px-3 py-2.5 text-right text-rose-600">{EUR(i.depense)}</td>
                   <td className="px-3 py-2.5 text-right">
-                    {i.impayes > 0.005 ? (
+                    {(i.impayes ?? 0) > 0.005 ? (
                       <span className="font-medium text-amber-600">
                         {EUR(i.impayes)}
-                        {i.nb_lots_retard > 0 && <span className="text-xs text-slate-400"> ({i.nb_lots_retard})</span>}
+                        {(i.nb_lots_retard ?? 0) > 0 && <span className="text-xs text-slate-400"> ({i.nb_lots_retard})</span>}
                       </span>
                     ) : (
                       <span className="text-slate-400">—</span>

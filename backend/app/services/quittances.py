@@ -30,7 +30,7 @@ def generer_quittances_pdf(copro, exercice, db, lot_ids=None) -> BytesIO:
 
     # Lots non séparables : une quittance par ensemble (lot principal + annexes).
     groupes = ensembles.ensembles(db, copro.id)
-    if lot_ids:
+    if lot_ids is not None:
         groupes = [g for g in groupes if any(l.id in lot_ids for l in g)]
     appels = db.query(AppelFonds).filter(AppelFonds.exercice_id == exercice.id).order_by(AppelFonds.date_emission).all()
 

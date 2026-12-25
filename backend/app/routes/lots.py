@@ -68,6 +68,8 @@ def _controler_rattachement(db: Session, copro, lot: Lot | None, data: LotIn) ->
 def list_lots(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     copro = get_or_create_copro(db, user)
     lots = db.query(Lot).filter(Lot.copropriete_id == copro.id).order_by(Lot.numero).all()
+    if user.role != "syndic":
+        lots = [lot for lot in lots if lot.proprietaire_id == user.id]
     return _lots_out(db, copro, lots)
 
 
@@ -139,6 +141,8 @@ def maj_occupation(lot_id: int, data: OccupationIn, db: Session = Depends(get_db
 def lots_soldes(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     copro = get_or_create_copro(db, user)
     lots = db.query(Lot).filter(Lot.copropriete_id == copro.id).all()
+    if user.role != "syndic":
+        lots = [lot for lot in lots if lot.proprietaire_id == user.id]
     result = []
     for lot in lots:
         t = totaux_lot(db, lot)

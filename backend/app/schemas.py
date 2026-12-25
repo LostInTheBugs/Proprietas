@@ -545,9 +545,9 @@ class AppelOut(BaseModel):
     libelle: str
     date_emission: date
     date_echeance: Optional[date] = None
-    montant_total: float = 0.0
+    montant_total: Optional[float] = None
     inclut_fonds_travaux: bool = False
-    fonds_travaux_montant: float = 0.0
+    fonds_travaux_montant: Optional[float] = None
     cle_id: Optional[int] = None
     nature: str = "provisions"
     paye: bool = False

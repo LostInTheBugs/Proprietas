@@ -26,7 +26,7 @@ router = APIRouter(prefix="/api/export", tags=["export"])
 
 
 @router.get("/rapport-annuel/{exercice_id}")
-def rapport_annuel(exercice_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def rapport_annuel(exercice_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     """Rapport annuel complet en PDF : garde + KPI + compte de gestion + statistiques + PPT."""
     from app.models.copropriete import Copropriete
     copro = get_or_create_copro(db, user)
@@ -46,7 +46,7 @@ def rapport_annuel(exercice_id: int, request: Request, db: Session = Depends(get
 
 
 @router.get("/compte-gestion/{exercice_id}")
-def compte_gestion(exercice_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def compte_gestion(exercice_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     """Compte de gestion annuel en PDF (présenté en AG pour approbation)."""
     from app.models.copropriete import Copropriete
     copro = get_or_create_copro(db, user)
@@ -87,14 +87,25 @@ def annexes_comptables(exercice_id: int, request: Request, db: Session = Depends
 def quittances(exercice_id: int, request: Request, lot_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Quittances d'appels de fonds de l'exercice, groupées en un PDF (une page par lot).
 
-    - lot_id absent : toutes les quittances de l'exercice
-    - lot_id présent : quittance d'un seul lot
+    - lot_id absent : toutes les quittances de l'exercice (pour un copropriétaire : seulement ses lots)
+    - lot_id présent : quittance d'un seul lot (404 si ce lot n'est pas le sien)
     """
     copro = get_or_create_copro(db, user)
     ex = db.query(Exercice).filter(Exercice.id == exercice_id, Exercice.copropriete_id == copro.id).first()
     if not ex:
         raise HTTPException(404, "Exercice introuvable")
-    pdf = generer_quittances_pdf(copro, ex, db, lot_ids={lot_id} if lot_id else None)
+    if user.role == "syndic":
+        lot_ids = {lot_id} if lot_id else None
+    else:
+        lots_propres = {lot.id for lot in db.query(Lot).filter(
+            Lot.copropriete_id == copro.id, Lot.proprietaire_id == user.id)}
+        if lot_id is not None:
+            if lot_id not in lots_propres:
+                raise HTTPException(404, "Lot introuvable")
+            lot_ids = {lot_id}
+        else:
+            lot_ids = lots_propres
+    pdf = generer_quittances_pdf(copro, ex, db, lot_ids=lot_ids)
     audit.enregistrer(db, "export_quittances", user=user, copro_id=copro.id,
                       detail=f"Exercice {ex.annee}" + (f", lot {lot_id}" if lot_id else ""),
                       request=request)
@@ -179,7 +190,7 @@ def _csv(data: list[list], headers: list[str]) -> StreamingResponse:
 
 
 @router.get("/registre")
-def export_registre(request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def export_registre(request: Request, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     """Données utiles pour la déclaration au registre des copropriétés
     (registre.coproprietes.gouv.fr)."""
     copro = get_or_create_copro(db, user)
@@ -203,7 +214,7 @@ def export_registre(request: Request, db: Session = Depends(get_db), user: User 
 
 
 @router.get("/compte-gestion")
-def export_compte_gestion(request: Request, exercice_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+def export_compte_gestion(request: Request, exercice_id: int | None = None, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     """Grand livre comptable de l'exercice en CSV (dates, appels par lot, mouvements, totaux)."""
     copro = get_or_create_copro(db, user)
     audit.enregistrer(db, "export_csv", user=user, copro_id=copro.id,

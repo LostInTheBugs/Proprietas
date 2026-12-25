@@ -99,24 +99,28 @@ export default function Comptes() {
               <a
                 href={`/api/export/quittances/${exId}`}
                 className="rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200"
-                title="Télécharger les quittances de tous les lots en PDF"
+                title={isSyndic ? "Télécharger les quittances de tous les lots en PDF" : "Télécharger mes quittances en PDF"}
               >
                 🧾 Quittances (PDF)
               </a>
-              <a
-                href={`/api/export/compte-gestion/${exId}`}
-                className="rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200"
-                title="Télécharger le compte de gestion de l'exercice en PDF"
-              >
-                📊 Compte de gestion (PDF)
-              </a>
-              <a
-                href={`/api/export/rapport-annuel/${exId}`}
-                className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-                title="Rapport annuel complet : garde + compte de gestion + statistiques + plan de travaux (PDF)"
-              >
-                📑 Rapport annuel (PDF)
-              </a>
+              {isSyndic && (
+                <>
+                  <a
+                    href={`/api/export/compte-gestion/${exId}`}
+                    className="rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200"
+                    title="Télécharger le compte de gestion de l'exercice en PDF"
+                  >
+                    📊 Compte de gestion (PDF)
+                  </a>
+                  <a
+                    href={`/api/export/rapport-annuel/${exId}`}
+                    className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+                    title="Rapport annuel complet : garde + compte de gestion + statistiques + plan de travaux (PDF)"
+                  >
+                    📑 Rapport annuel (PDF)
+                  </a>
+                </>
+              )}
               <a
                 href={`/api/export/annexes-comptables/${exId}`}
                 className="rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200"
@@ -124,13 +128,15 @@ export default function Comptes() {
               >
                 📑 Annexes comptables (PDF)
               </a>
-              <a
-                href={`/api/export/compte-gestion?exercice_id=${exId}`}
-                className="rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200"
-                title="Grand livre comptable de l'exercice au format CSV (Excel)"
-              >
-                📥 CSV
-              </a>
+              {isSyndic && (
+                <a
+                  href={`/api/export/compte-gestion?exercice_id=${exId}`}
+                  className="rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200"
+                  title="Grand livre comptable de l'exercice au format CSV (Excel)"
+                >
+                  📥 CSV
+                </a>
+              )}
             </div>
           )}
           {isSyndic && (
@@ -266,14 +272,22 @@ export default function Comptes() {
                           </p>
                         </div>
                         <div className="text-right">
-                          <p className="font-bold tabular-nums text-slate-800"
-                            data-total-appel={a.id}
-                            data-montant={(a.montant_total + (a.inclut_fonds_travaux ? a.fonds_travaux_montant : 0)).toFixed(2)}>
-                            {fmtEUR(a.montant_total + (a.inclut_fonds_travaux ? a.fonds_travaux_montant : 0))}
-                          </p>
-                          {a.inclut_fonds_travaux && (
-                            <p className="text-xs text-indigo-600">
-                              {fmtEUR(a.montant_total)} + {fmtEUR(a.fonds_travaux_montant)} fonds de travaux = {fmtEUR(a.montant_total + a.fonds_travaux_montant)}
+                          {a.montant_total != null ? (
+                            <>
+                              <p className="font-bold tabular-nums text-slate-800"
+                                data-total-appel={a.id}
+                                data-montant={(a.montant_total + (a.inclut_fonds_travaux ? (a.fonds_travaux_montant ?? 0) : 0)).toFixed(2)}>
+                                {fmtEUR(a.montant_total + (a.inclut_fonds_travaux ? (a.fonds_travaux_montant ?? 0) : 0))}
+                              </p>
+                              {a.inclut_fonds_travaux && (
+                                <p className="text-xs text-indigo-600">
+                                  {fmtEUR(a.montant_total)} + {fmtEUR(a.fonds_travaux_montant ?? 0)} fonds de travaux = {fmtEUR(a.montant_total + (a.fonds_travaux_montant ?? 0))}
+                                </p>
+                              )}
+                            </>
+                          ) : (
+                            <p className="text-sm font-semibold tabular-nums text-slate-700" title="Total de vos parts sur cet appel">
+                              Ma part : {fmtEUR(a.parts.reduce((s, p) => s + p.montant_charges + p.montant_fonds_travaux, 0))}
                             </p>
                           )}
                           {isSyndic && (
@@ -337,11 +351,11 @@ export default function Comptes() {
 
           <Card
             title={`Mouvements (encaissements & dépenses) — ${recap ? fmtEUR(recap.solde_caisse) : ""}`}
-            action={
+            action={isSyndic ? (
               <a href={`/api/export/compte-gestion`} className="text-xs font-medium text-indigo-600 hover:text-indigo-700">
                 Export compte de gestion ↓
               </a>
-            }
+            ) : undefined}
           >
             {(() => {
               const annee = exercices.find((e) => e.id === exId)?.annee;
