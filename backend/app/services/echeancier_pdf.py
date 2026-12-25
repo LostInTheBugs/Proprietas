@@ -7,7 +7,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table
 
-from app.services.echeancier import RAPPEL, date_fr
+from app.services import comptes_bancaires
+from app.services.echeancier import RAPPEL, date_fr, montants_paiement
 from app.services.pdf_base import fmt_eur, page_margins, register_fonts, style, table_style
 
 LARGEURS = (19, 19, 30, 18, 16, 18, 17, 17, 20)   # mm — total 174 mm (A4 utile)
@@ -111,9 +112,12 @@ def _page(copro, e) -> list:
     tt.setStyle(table_style())
     el += [tt, Spacer(1, 8)]
 
-    compte = (copro.compte_bancaire_separe or "").strip()
-    if compte:
-        el.append(Paragraph(f"<b>IBAN du syndicat :</b> {compte}", style("normal")))
+    charges, fonds = montants_paiement(e)
+    bloc = comptes_bancaires.lignes_paiement_complet(copro, charges, fonds)
+    for ligne in bloc:
+        alerte = ligne.startswith("Les coordonnées bancaires ont changé")
+        el.append(Paragraph(ligne.replace("&", "&amp;"), style("normal_bold") if alerte else style("normal")))
+    if bloc:
         el.append(Spacer(1, 4))
     el.append(Paragraph(RAPPEL, style("normal_bold")))
     return el

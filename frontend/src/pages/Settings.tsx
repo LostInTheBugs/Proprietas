@@ -32,6 +32,9 @@ export default function Settings() {
   const [adminInstance, setAdminInstance] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
+  // Transfert interne compte du syndicat → compte du fonds de travaux (tâche 153, choix b).
+  const [transfert, setTransfert] = useState({ date: new Date().toISOString().slice(0, 10), montant: "" });
+  const [transfertMsg, setTransfertMsg] = useState("");
   // Invitation d'accès (e-mail ou courrier PDF) : résultat affiché au-dessus de la liste des comptes.
   const [invitation, setInvitation] = useState("");
   async function inviterParEmail(u: User) {
@@ -173,10 +176,32 @@ export default function Settings() {
         fonds_travaux_depuis: copro.fonds_travaux_depuis,
         fonds_travaux_compte: copro.fonds_travaux_compte,
         compte_bancaire_separe: copro.compte_bancaire_separe,
+        compte_syndicat_titulaire: copro.compte_syndicat_titulaire ?? "",
+        compte_syndicat_banque: copro.compte_syndicat_banque ?? "",
+        compte_syndicat_bic: copro.compte_syndicat_bic ?? "",
+        fonds_travaux_titulaire: copro.fonds_travaux_titulaire ?? "",
+        fonds_travaux_banque: copro.fonds_travaux_banque ?? "",
+        fonds_travaux_iban: copro.fonds_travaux_iban ?? "",
+        fonds_travaux_bic: copro.fonds_travaux_bic ?? "",
+        fonds_travaux_type: copro.fonds_travaux_type ?? "",
+        fonds_travaux_versement: copro.fonds_travaux_versement ?? "",
         notes: copro.notes,
       });
       setCopro(updated);
       setSaved(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+    }
+  }
+
+  async function enregistrerTransfert() {
+    setError(""); setTransfertMsg("");
+    const montant = Number(transfert.montant.replace(",", "."));
+    if (!(montant > 0)) { setError("Montant du transfert invalide."); return; }
+    try {
+      const m = await api.post<{ montant: number }>("/copro/transfert-fonds-travaux", { date: transfert.date, montant });
+      setTransfertMsg(`Transfert de ${fmtEUR(m.montant)} enregistré vers le compte du fonds de travaux.`);
+      setTransfert({ date: new Date().toISOString().slice(0, 10), montant: "" });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur");
     }
@@ -424,9 +449,17 @@ export default function Settings() {
           <div className="space-y-2">
             <div className="rounded-lg border border-slate-100 px-3 py-2">
               <p className="text-xs text-slate-500">Compte bancaire séparé du syndicat</p>
+              {(tresorerie.compte_syndicat_titulaire || tresorerie.compte_syndicat_banque) && (
+                <p className="text-xs text-slate-500">
+                  {[tresorerie.compte_syndicat_titulaire, tresorerie.compte_syndicat_banque].filter(Boolean).join(" — ")}
+                </p>
+              )}
               <p className="text-sm font-medium text-slate-800">
                 {tresorerie.compte_bancaire_separe || "Non renseigné par le syndic"}
               </p>
+              {tresorerie.compte_syndicat_bic && (
+                <p className="text-xs text-slate-500">BIC : {tresorerie.compte_syndicat_bic}</p>
+              )}
               <p className="text-sm text-slate-600">
                 Montant porté au crédit :{" "}
                 <span className="font-semibold text-slate-800">{fmtEUR(tresorerie.solde_compte)}</span>
@@ -435,11 +468,28 @@ export default function Settings() {
             {tresorerie.fonds_travaux_actif && (
               <div className="rounded-lg border border-slate-100 px-3 py-2">
                 <p className="text-xs text-slate-500">
-                  Fonds de travaux — compte dédié ({tresorerie.fonds_travaux_taux_pct} % du budget)
+                  Fonds de travaux — compte dédié
+                  {tresorerie.fonds_travaux_type_label ? ` (${tresorerie.fonds_travaux_type_label})` : ""}
+                  {" "}({tresorerie.fonds_travaux_taux_pct} % du budget)
                 </p>
+                {(tresorerie.fonds_travaux_titulaire || tresorerie.fonds_travaux_banque) && (
+                  <p className="text-xs text-slate-500">
+                    {[tresorerie.fonds_travaux_titulaire, tresorerie.fonds_travaux_banque].filter(Boolean).join(" — ")}
+                  </p>
+                )}
                 <p className="text-sm font-medium text-slate-800">
-                  {tresorerie.fonds_travaux_compte || "Non renseigné par le syndic"}
+                  {tresorerie.fonds_travaux_iban || tresorerie.fonds_travaux_compte || "Non renseigné par le syndic"}
                 </p>
+                {tresorerie.fonds_travaux_bic && (
+                  <p className="text-xs text-slate-500">BIC : {tresorerie.fonds_travaux_bic}</p>
+                )}
+                {tresorerie.fonds_travaux_iban && (
+                  <p className="text-xs text-slate-600">
+                    {tresorerie.fonds_travaux_versement === "syndicat"
+                      ? "Les copropriétaires versent le fonds de travaux sur le compte du syndicat ; le syndic le transfère ensuite sur ce compte."
+                      : "Les copropriétaires versent le fonds de travaux directement sur ce compte."}
+                  </p>
+                )}
                 <p className="text-sm text-slate-600">
                   Montant cumulé :{" "}
                   <span className="font-semibold text-slate-800">{fmtEUR(tresorerie.fonds_travaux_solde)}</span>
@@ -471,8 +521,92 @@ export default function Settings() {
             value={copro.annee_construction ?? ""}
             onChange={(e) => setCopro({ ...copro, annee_construction: e.target.value ? Number(e.target.value) : null })}
           />
-          <Input label="Compte bancaire séparé (syndicat)" value={copro.compte_bancaire_separe} onChange={(e) => setCopro({ ...copro, compte_bancaire_separe: e.target.value })} placeholder="IBAN / référence" />
           {isSyndic && <Button onClick={saveCopro}>Enregistrer</Button>}
+        </div>
+      </Card>)}
+
+      {isSyndic && copro && (<Card title="Comptes bancaires">
+        <div className="space-y-4">
+          <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600">
+            Loi 65-557, art. 14-2-1 : les cotisations au fonds de travaux sont versées sur un compte bancaire
+            <b> séparé, rémunéré</b>, au nom du syndicat. Les IBAN et BIC sont visibles des copropriétaires
+            (ils en ont besoin pour payer) ; leur modification est réservée au syndic et chaque changement est
+            inscrit au journal d'audit (ancienne et nouvelle valeur).
+          </p>
+          <div className="space-y-3">
+            <h4 className="text-sm font-semibold text-slate-700">Compte du syndicat</h4>
+            <div className="grid grid-cols-2 gap-3">
+              <Input label="Titulaire" value={copro.compte_syndicat_titulaire ?? ""} onChange={(e) => setCopro({ ...copro, compte_syndicat_titulaire: e.target.value })} placeholder="Syndicat des copropriétaires…" />
+              <Input label="Banque" value={copro.compte_syndicat_banque ?? ""} onChange={(e) => setCopro({ ...copro, compte_syndicat_banque: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Input label="IBAN" value={copro.compte_bancaire_separe} onChange={(e) => setCopro({ ...copro, compte_bancaire_separe: e.target.value })} placeholder="FR76 3000 …" />
+              <Input label="BIC" value={copro.compte_syndicat_bic ?? ""} onChange={(e) => setCopro({ ...copro, compte_syndicat_bic: e.target.value })} placeholder="BNPAFRPP" />
+            </div>
+          </div>
+          <div className="space-y-3 border-t border-slate-100 pt-3">
+            <h4 className="text-sm font-semibold text-slate-700">Compte du fonds de travaux</h4>
+            <div className="grid grid-cols-2 gap-3">
+              <Input label="Titulaire" value={copro.fonds_travaux_titulaire ?? ""} onChange={(e) => setCopro({ ...copro, fonds_travaux_titulaire: e.target.value })} placeholder="Syndicat des copropriétaires…" />
+              <Input label="Banque" value={copro.fonds_travaux_banque ?? ""} onChange={(e) => setCopro({ ...copro, fonds_travaux_banque: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Input label="IBAN" value={copro.fonds_travaux_iban ?? ""} onChange={(e) => setCopro({ ...copro, fonds_travaux_iban: e.target.value })} placeholder="FR76 3000 …" />
+              <Input label="BIC" value={copro.fonds_travaux_bic ?? ""} onChange={(e) => setCopro({ ...copro, fonds_travaux_bic: e.target.value })} placeholder="BNPAFRPP" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Select label="Type de compte" value={copro.fonds_travaux_type ?? ""} onChange={(e) => setCopro({ ...copro, fonds_travaux_type: e.target.value })}>
+                <option value="">Non renseigné</option>
+                <option value="courant">Compte courant séparé</option>
+                <option value="livret_a">Livret A</option>
+                <option value="livret_autre">Autre livret d'épargne</option>
+                <option value="terme">Compte à terme</option>
+                <option value="autre">Autre</option>
+              </Select>
+              <div />
+            </div>
+            <Select label="Où les copropriétaires versent-ils le fonds de travaux ?" value={copro.fonds_travaux_versement ?? ""} onChange={(e) => setCopro({ ...copro, fonds_travaux_versement: e.target.value })}>
+              <option value="">Automatique — livret : sur le compte du syndicat ; sinon : directement sur le compte du fonds de travaux</option>
+              <option value="direct">(a) Directement sur le compte du fonds de travaux</option>
+              <option value="syndicat">(b) Sur le compte du syndicat, le syndic transfère ensuite</option>
+            </Select>
+            <p className="text-xs leading-relaxed text-slate-500">
+              Un livret A (ou un autre livret d'épargne) n'accepte en général <b>pas les virements de tiers</b> :
+              les copropriétaires versent alors sur le compte du syndicat (choix par défaut pour un livret), et le
+              syndic transfère ensuite sur le compte du fonds de travaux. Choisissez (a) pour un compte courant
+              séparé : les appels indiquent alors les deux montants et les deux comptes.
+            </p>
+            <p className="text-xs leading-relaxed text-slate-500">
+              IBAN validé côté serveur (clé modulo 97) et BIC (8 ou 11 caractères) ; une erreur de saisie refuse
+              l'enregistrement (422). Les deux IBAN et BIC sont contrôlés à chaque enregistrement.
+            </p>
+          </div>
+          {copro.compte_bancaire_modifie_le && (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+              Dernière modification des coordonnées bancaires : {fmtDate(copro.compte_bancaire_modifie_le)} — les
+              e-mails et PDF envoyés dans les 30 jours qui suivent portent l'avertissement « Les coordonnées
+              bancaires ont changé le … ».
+            </p>
+          )}
+          <Button onClick={saveCopro}>Enregistrer</Button>
+          {(
+            <div className="space-y-2 border-t border-slate-100 pt-3">
+              <h4 className="text-sm font-semibold text-slate-700">Transfert vers le compte du fonds de travaux</h4>
+              <p className="text-xs leading-relaxed text-slate-500">
+                Quand les copropriétaires versent le fonds de travaux sur le compte du syndicat (choix b),
+                enregistrez ici le virement vers le compte du fonds de travaux : la trésorerie du syndicat diminue
+                et celle du fonds de travaux augmente, sans toucher aux comptes des copropriétaires.
+              </p>
+              <div className="grid grid-cols-3 gap-3">
+                <Input label="Date" type="date" value={transfert.date} onChange={(e) => setTransfert({ ...transfert, date: e.target.value })} />
+                <Input label="Montant (€)" type="number" step="0.01" value={transfert.montant} onChange={(e) => setTransfert({ ...transfert, montant: e.target.value })} />
+                <div className="flex items-end">
+                  <Button onClick={enregistrerTransfert} disabled={!transfert.montant}>Enregistrer le transfert</Button>
+                </div>
+              </div>
+              {transfertMsg && <p className="text-xs text-emerald-700">{transfertMsg}</p>}
+            </div>
+          )}
         </div>
       </Card>)}
 
@@ -576,7 +710,6 @@ export default function Settings() {
               value={copro.fonds_travaux_depuis ?? ""}
               onChange={(e) => setCopro({ ...copro, fonds_travaux_depuis: e.target.value === "" ? null : Number(e.target.value) })}
             />
-            <Input label="Compte dédié" value={copro.fonds_travaux_compte} onChange={(e) => setCopro({ ...copro, fonds_travaux_compte: e.target.value })} placeholder="IBAN / référence" />
           </div>
           <p className="text-xs text-slate-500">
             Aucune cotisation au fonds de travaux n'est due pour un exercice antérieur à cette année (fond mis en

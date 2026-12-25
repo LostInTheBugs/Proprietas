@@ -9,6 +9,7 @@ from email.message import EmailMessage
 from types import SimpleNamespace
 
 from app.core.config import get_settings
+from app.services import comptes_bancaires
 
 
 class EmailError(Exception):
@@ -130,12 +131,9 @@ def relance_texte(copro, lot_numero: str, personne_prenom: str, solde: float,
         "",
         "Merci de bien vouloir régulariser votre situation.",
     ]
-    if copro.compte_bancaire_separe:
-        lignes += [
-            "",
-            "Règlement par virement à l'ordre du syndicat des copropriétaires :",
-            f"  {copro.compte_bancaire_separe}",
-        ]
+    bloc = comptes_bancaires.lignes_paiement_complet(copro, appels_charges, appels_fonds)
+    if bloc:
+        lignes += [""] + bloc
     lignes += [
         "",
         "N'hésitez pas à contacter le syndic pour toute question ou demande d'échéancier.",

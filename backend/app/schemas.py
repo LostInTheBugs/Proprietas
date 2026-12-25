@@ -236,6 +236,17 @@ class CoproOut(BaseModel):
     fonds_travaux_depuis: Optional[int] = None
     fonds_travaux_compte: str = ""
     compte_bancaire_separe: str = ""
+    # Comptes bancaires (tâche 153) : titulaire, banque, BIC et compte du fonds de travaux.
+    compte_syndicat_titulaire: str = ""
+    compte_syndicat_banque: str = ""
+    compte_syndicat_bic: str = ""
+    fonds_travaux_titulaire: str = ""
+    fonds_travaux_banque: str = ""
+    fonds_travaux_iban: str = ""
+    fonds_travaux_bic: str = ""
+    fonds_travaux_type: str = ""
+    fonds_travaux_versement: str = ""
+    compte_bancaire_modifie_le: Optional[datetime] = None
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
@@ -316,6 +327,15 @@ class CoproUpdate(BaseModel):
     fonds_travaux_depuis: Optional[int] = None
     fonds_travaux_compte: Optional[str] = None
     compte_bancaire_separe: Optional[str] = None
+    compte_syndicat_titulaire: Optional[str] = None
+    compte_syndicat_banque: Optional[str] = None
+    compte_syndicat_bic: Optional[str] = None
+    fonds_travaux_titulaire: Optional[str] = None
+    fonds_travaux_banque: Optional[str] = None
+    fonds_travaux_iban: Optional[str] = None
+    fonds_travaux_bic: Optional[str] = None
+    fonds_travaux_type: Optional[str] = None
+    fonds_travaux_versement: Optional[str] = None
     smtp_host: Optional[str] = None
     smtp_port: Optional[int] = None
     smtp_user: Optional[str] = None
@@ -381,6 +401,19 @@ class TresorerieOut(BaseModel):
     fonds_travaux_compte: str = ""
     fonds_travaux_taux_pct: float = 5.0
     fonds_travaux_solde: float = 0.0  # encaissements − dépenses du fonds de travaux
+    # Comptes bancaires (tâche 153) : visibles des copropriétaires (ils doivent payer), modifiables
+    # par le syndic seulement (PUT /api/copro). `fonds_travaux_versement` = mode effectif.
+    compte_syndicat_titulaire: str = ""
+    compte_syndicat_banque: str = ""
+    compte_syndicat_bic: str = ""
+    fonds_travaux_titulaire: str = ""
+    fonds_travaux_banque: str = ""
+    fonds_travaux_iban: str = ""
+    fonds_travaux_bic: str = ""
+    fonds_travaux_type: str = ""
+    fonds_travaux_type_label: str = ""
+    fonds_travaux_versement: str = ""
+    compte_bancaire_modifie_le: Optional[datetime] = None
 
 
 # ---------- Profil (auto-édition du copropriétaire) ----------
@@ -804,6 +837,14 @@ class MouvementIn(BaseModel):
         if v is not None and not 0 <= v <= 100:
             raise ValueError("La part récupérable est un pourcentage entre 0 et 100")
         return v
+
+
+class TransfertFondsTravauxIn(BaseModel):
+    """Virement interne : compte du syndicat → compte du fonds de travaux (choix b, tâche 153)."""
+    date: date
+    montant: Montant
+    exercice_id: Optional[int] = None   # None : exercice de l'année de la date, sinon le dernier
+    libelle: Optional[str] = None
 
 
 class ReclasserIn(BaseModel):

@@ -309,12 +309,22 @@ def courriers_pdf(plan_id: int, ligne_id: int | None = None, db: Session = Depen
 
 # ---------- Appel des arriérés (tâche 146) ----------
 @router.get("/{plan_id}/arrieres/apercu", response_model=PlanReglementArrieresOut)
-def apercu_arrieres(plan_id: int, date_emission: date | None = None, db: Session = Depends(get_db),
+def apercu_arrieres(plan_id: int, date_emission: str | None = None, db: Session = Depends(get_db),
                     user: User = Depends(require_syndic)):
     """Ce que « Appeler les arriérés » créerait à cette date d'émission (un appel par débiteur)."""
     copro = get_or_create_copro(db, user)
     plan = _plan_ou_404(db, copro, plan_id)
-    return PlanReglementArrieresOut(**svc.apercu_arrieres(db, copro, plan, date_emission or date.today()))
+    if date_emission is None:
+        date_em = date.today()
+    else:
+        try:
+            date_em = date.fromisoformat(date_emission)
+        except ValueError:
+            raise HTTPException(422, "Date d'émission invalide : format attendu AAAA-MM-JJ.")
+        if not 2000 <= date_em.year <= 2100:
+            raise HTTPException(422, "Date d'émission invalide : l'année doit être comprise "
+                                     "entre 2000 et 2100.")
+    return PlanReglementArrieresOut(**svc.apercu_arrieres(db, copro, plan, date_em))
 
 
 @router.post("/{plan_id}/arrieres/appeler", response_model=PlanReglementArrieresOut)

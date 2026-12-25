@@ -137,10 +137,16 @@ def _flux(db: Session, copro_id: int, apres: date | None, jusqu_a: date | None) 
     for m in q:
         # Avance payée par une personne, déduction de ses charges, facture pas encore réglée : rien n'est
         # passé par la banque. Facture réglée après sa date : la banque la voit à la date du paiement.
-        if m.type not in ("encaissement", "depense") or m.hors_banque or m.a_payer:
+        if m.type not in ("encaissement", "depense", "transfert") or m.hors_banque or m.a_payer:
             continue
         jour = date_banque(m)
         if (apres is not None and jour <= apres) or (jusqu_a is not None and jour > jusqu_a):
+            continue
+        if m.type == "transfert":
+            # Virement interne vers le compte du fonds de travaux (tâche 153) : sort du compte du
+            # syndicat, entre sur celui du fonds de travaux ; aucun compte de copropriétaire.
+            flux["syndicat"]["depense"] += D(m.montant or 0)
+            flux["fonds_travaux"]["encaissement"] += D(m.montant or 0)
             continue
         flux[_compte(m)][m.type] += D(m.montant or 0)
     return flux

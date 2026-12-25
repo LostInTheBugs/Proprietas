@@ -46,7 +46,7 @@ from app.models.lot import Lot
 from app.models.mouvement import Mouvement
 from app.models.plan_reglement import PlanReglement, PlanReglementLigne, PlanReglementRappel
 from app.models.user import User
-from app.services import emailer, ensembles, envoi_serie, recouvrement, soldes
+from app.services import comptes_bancaires, emailer, ensembles, envoi_serie, recouvrement, soldes
 
 PERIODICITES = (0, 1, 2, 3, 6)
 DESTINATAIRES = ("tous", "selection")
@@ -201,12 +201,17 @@ def date_ag(db: Session, plan: PlanReglement) -> date | None:
     return ag.date if ag is not None else None
 
 
-def _rib_phrase(copro: Copropriete) -> str:
-    compte = (copro.compte_bancaire_separe or "").strip()
-    if compte:
-        return (f"Vous pouvez régler par virement sur le compte du syndicat : {compte}.")
-    return ("Le compte bancaire du syndicat n'est pas renseigné dans l'application : "
-            "demandez le RIB au syndic pour effectuer votre virement.")
+def _rib_phrase(copro: Copropriete, montant=None) -> str:
+    """Où régler : un arriéré n'est pas ventilé entre charges et fonds de travaux (tâche 153),
+    il va sur le compte du syndicat ; le rappel d'un changement récent d'IBAN suit."""
+    if not comptes_bancaires.iban_syndicat(copro) and not comptes_bancaires.iban_fonds_travaux(copro):
+        return ("Le compte bancaire du syndicat n'est pas renseigné dans l'application : "
+                "demandez le RIB au syndic pour effectuer votre virement.")
+    lignes = comptes_bancaires.lignes_paiement_complet(copro, charges=montant or 0, fonds=0,
+                                                        libelle_charges="Arriérés")
+    return "\n".join(lignes) if lignes else (
+        "Le compte bancaire du syndicat n'est pas renseigné dans l'application : "
+        "demandez le RIB au syndic pour effectuer votre virement.")
 
 
 def preparer_rappel(copro: Copropriete, plan: PlanReglement, info: dict,
@@ -232,7 +237,7 @@ def preparer_rappel(copro: Copropriete, plan: PlanReglement, info: dict,
         f"Reste à payer : {eur(info['reste'])}",
         f"Échéance : {_date_fr(info['echeance'])}",
         "",
-        _rib_phrase(copro),
+        _rib_phrase(copro, info.get("reste")),
         "",
         (f"Merci de régulariser dans les meilleurs délais." if info["statut"] == "en_retard"
          else "Merci de tenir compte de cette échéance."),
@@ -545,6 +550,9 @@ def creer_plan(db: Session, copro: Copropriete, data, user: User) -> PlanRegleme
 
 def _exercice_emission(db: Session, copro: Copropriete, date_emission: date) -> Exercice:
     """Exercice qui contient la date d'émission : il doit exister, être ouvert et non approuvé."""
+    if not 2000 <= date_emission.year <= 2100:
+        raise HTTPException(422, "Date d'émission invalide : l'année doit être comprise "
+                                 "entre 2000 et 2100.")
     ex = (db.query(Exercice)
           .filter(Exercice.copropriete_id == copro.id, Exercice.annee == date_emission.year).first())
     if ex is None:

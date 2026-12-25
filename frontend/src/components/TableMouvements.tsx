@@ -9,7 +9,9 @@ export const CATEGORIES: [string, string][] = [
   ["energie", "Énergie"], ["entretien", "Entretien"], ["autre", "Autre"],
 ];
 const libCategorie = (c: string) => (c === "avance" ? "Remboursement d'avance"
-  : c === "avoir" ? "Avoir (crédit constaté en AG)" : CATEGORIES.find(([v]) => v === c)?.[1] ?? c);
+  : c === "avoir" ? "Avoir (crédit constaté en AG)"
+  : c === "transfert_fonds_travaux" ? "Virement interne (compte du syndicat → fonds de travaux)"
+  : CATEGORIES.find(([v]) => v === c)?.[1] ?? c);
 
 /** Avance, remboursement ou déduction : à qui, et si rien n'est passé par la banque. */
 function LigneAvance({ m }: { m: Mouvement }) {
@@ -31,7 +33,7 @@ function LigneAvance({ m }: { m: Mouvement }) {
     </span>
   );
 }
-const libType = (t: string) => (t === "encaissement" ? "Encaissement" : "Dépense");
+const libType = (t: string) => (t === "encaissement" ? "Encaissement" : t === "transfert" ? "Transfert" : "Dépense");
 
 type Colonne = "date" | "libelle" | "type" | "lot" | "categorie" | "contrat" | "montant";
 interface Filtres { libelle: string; type: string; lot: string; categorie: string; contrat: string; min: string; max: string }
@@ -207,12 +209,14 @@ export function TableMouvements({ mouvements, exercices, exId, lots, contrats, d
                   <td className="py-2"><Badge>{libCategorie(m.categorie)}</Badge></td>
                   <td className="py-2 text-slate-600">{contratLib(m.contrat_id) || "—"}</td>
                   <td className={`py-2 text-right font-semibold tabular-nums whitespace-nowrap ${m.type === "encaissement" ? "text-emerald-600" : "text-slate-700"}`}>
-                    {m.type === "encaissement" ? "+" : "−"}{fmtEUR(m.montant)}
+                    {m.type === "transfert" ? "⇄ " : m.type === "encaissement" ? "+" : "−"}{fmtEUR(m.montant)}
                   </td>
                   <td className="py-2.5 text-right">
                     {isSyndic && (
                       <span className="whitespace-nowrap">
-                        <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => onEdit(m)}>Modifier</Button>
+                        {m.type !== "transfert" && (
+                          <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => onEdit(m)}>Modifier</Button>
+                        )}
                         <Button variant="ghost" className="px-2 py-1 text-xs text-red-600 hover:bg-red-50"
                           onClick={() => onDelete(m)}>Suppr.</Button>
                       </span>
