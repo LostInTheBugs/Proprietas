@@ -1,4 +1,4 @@
-## À venir
+## 2026.12.035 — 2026-12-25
 
 - Documents : le dossier « Devis et factures » est scindé en deux dossiers, « Devis » et « Factures ». À la création, un devis va dans « Devis », une facture dans « Factures » — y compris une facture rattachée à un contrat — et seuls les contrats, avenants et attestations d'assurance restent dans « Contrats ». Migration automatique : seuls les documents restés à la racine de leur dossier par défaut sont reclassés (devis vers « Devis », factures vers « Factures », factures encore rangées dans « Contrats » vers « Factures ») ; un document déplacé à la main dans un autre dossier ou dans un sous-dossier ne bouge pas, les sous-dossiers créés dans « Devis et factures » (renommé « Factures ») sont conservés.
 
