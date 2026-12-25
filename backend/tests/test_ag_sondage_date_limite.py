@@ -10,7 +10,7 @@ relance étaient refusées (409) et rien ne permettait de rouvrir les réponses.
   repart aussi (il sera renvoyé à la nouvelle date limite).
 - Journal d'audit : ancienne et nouvelle date.
 """
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from app.core.security import create_access_token
 from app.models.ag import AgSondage
@@ -19,6 +19,7 @@ from app.services import emailer
 from app.services.rappels_ag import run_rappels_sondage
 from tests.conftest import auth
 from tests.test_ag_sondage_emails import _creer, _immeuble, _repondre, _sondage, smtp  # noqa: F401 (fixture)
+from tests.test_ag_sondage_dates import JOUR, JOUR_PLUS_2  # dates relatives
 
 
 def _expirer(db, ag_id):
@@ -74,9 +75,9 @@ def test_dates_refusees(client, db, copro_a, syndic_a, token_a, smtp):
     ag = _creer(client, token_a)            # plage du 12/01/2027, 16:00–19:00
     r = _repousser(client, token_a, ag["id"], datetime.now() - timedelta(minutes=5))
     assert r.status_code == 422 and "futur" in r.json()["detail"]
-    r = _repousser(client, token_a, ag["id"], datetime(2027, 1, 12, 16, 0))
-    assert r.status_code == 422 and "12/01/2027 16:00" in r.json()["detail"]
-    assert _repousser(client, token_a, ag["id"], datetime(2027, 1, 12, 15, 59)).status_code == 200
+    r = _repousser(client, token_a, ag["id"], datetime.fromisoformat(f"{JOUR}T16:00:00"))
+    assert r.status_code == 422 and f"{date.fromisoformat(JOUR).strftime('%d/%m/%Y')} 16:00" in r.json()["detail"]
+    assert _repousser(client, token_a, ag["id"], datetime.fromisoformat(f"{JOUR}T15:59:00")).status_code == 200
 
 
 def test_sondage_clos_409_et_coproprietaire_403(client, db, copro_a, syndic_a, token_a, smtp):
@@ -86,7 +87,7 @@ def test_sondage_clos_409_et_coproprietaire_403(client, db, copro_a, syndic_a, t
     assert r.status_code == 403
     pid = _sondage(client, token_a, ag["id"])["propositions"][0]["id"]
     assert client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                       json={"proposition_id": pid, "debut": "2027-01-12T16:00:00"},
+                       json={"proposition_id": pid, "debut": f"{JOUR}T16:00:00"},
                        headers=auth(token_a)).status_code == 200
     r = _repousser(client, token_a, ag["id"], datetime.now() + timedelta(days=1))
     assert r.status_code == 409 and "clos" in r.json()["detail"]

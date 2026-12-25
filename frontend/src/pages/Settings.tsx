@@ -182,6 +182,17 @@ export default function Settings() {
     }
   }
 
+  async function saveTransparence() {
+    if (!copro) return;
+    setError("");
+    try {
+      const updated = await api.put<Copro>("/copro", { transparence_comptes: copro.transparence_comptes ?? "prive" });
+      setCopro(updated);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+    }
+  }
+
   async function saveRelanceAuto() {
     if (!copro) return;
     setSaved(false);
@@ -445,6 +456,30 @@ export default function Settings() {
           />
           <Input label="Compte bancaire séparé (syndicat)" value={copro.compte_bancaire_separe} onChange={(e) => setCopro({ ...copro, compte_bancaire_separe: e.target.value })} placeholder="IBAN / référence" />
           {isSyndic && <Button onClick={saveCopro}>Enregistrer</Button>}
+        </div>
+      </Card>)}
+
+      {isSyndic && (<Card title="Transparence des comptes">
+        <div className="space-y-3">
+          <Select label="Ce que les copropriétaires voient des comptes des autres"
+            value={copro.transparence_comptes ?? "prive"}
+            onChange={(e) => setCopro({ ...copro, transparence_comptes: e.target.value })}>
+            <option value="prive">Privé (par défaut) — chacun ne voit que ses propres comptes</option>
+            <option value="partage">Partagé — chacun voit la situation de tous les copropriétaires (montants seuls)</option>
+          </Select>
+          <p className="text-xs leading-relaxed text-slate-500">
+            <b>Privé</b> : un copropriétaire connecté ne voit que ses lots et ses comptes. <b>Partagé</b> : il voit en
+            plus un tableau « Situation de tous les copropriétaires » (nom, lots, appelé, réglé, reste, arriérés), et le
+            syndic peut joindre ce tableau à l'e-mail d'échéancier. Montants seulement : jamais d'e-mail, de téléphone ni
+            d'adresse d'autrui.
+          </p>
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
+            <b>RGPD</b> : les sommes dues par un copropriétaire sont une donnée personnelle. Les montrer aux autres
+            suppose une base légale (intérêt légitime du syndicat à la transparence des comptes) et une information claire
+            des personnes concernées. Une <b>décision d'assemblée générale</b> est recommandée avant d'activer le partage.
+            Chaque changement est inscrit au journal d'audit (qui, quand, ancienne et nouvelle valeur).
+          </p>
+          <Button onClick={saveTransparence}>Enregistrer</Button>
         </div>
       </Card>)}
 

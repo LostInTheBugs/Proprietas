@@ -36,8 +36,8 @@ def preparer(db: Session, copro, ex, nb_appels: int = 4, verifier_existants: boo
                                      "n'ajoute pas d'appels à un exercice déjà appelé.")
     budget = arrondi(somme(D(b.montant or 0) for b in ex.budget_lines))
     if budget <= 0:
-        raise HTTPException(422, f"Saisissez d'abord le budget de l'exercice {ex.annee} (Comptes) : les appels "
-                                 "de provisions en sont la répartition.")
+        raise HTTPException(422, f"Aucune ligne de budget pour {ex.annee} : ajoutez le budget avec "
+                                 "\"+ Ligne budget\". Un appel de fonds saisi à la main ne compte pas comme budget.")
     cotisation = cotisation_fonds_travaux(copro, ex, base=budget)
     parts_budget = parts_par_appel(budget, nb)
     parts_fonds = parts_par_appel(cotisation, nb)

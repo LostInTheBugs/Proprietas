@@ -15,6 +15,7 @@ from app.models.audit import AuditLog
 from app.services.rappels_ag import run_relances_sondage
 from tests.conftest import auth
 from tests.test_ag_sondage_emails import _creer, _immeuble, _sondage, smtp  # noqa: F401 (fixture)
+from tests.test_ag_sondage_dates import JOUR, JOUR_PLUS_2  # dates relatives
 
 
 def _preparer(client, db, token, limite_dans=timedelta(hours=40), invite_il_y_a=timedelta(days=5)):
@@ -69,7 +70,7 @@ def test_conditions_sans_relance(client, db, copro_a, syndic_a, token_a, smtp):
     db.commit()
     pid = _sondage(client, token_a, ag_clos["id"])["propositions"][0]["id"]
     assert client.post(f"/api/ag/{ag_clos['id']}/sondage/valider",
-                       json={"proposition_id": pid, "debut": "2027-01-12T16:00:00"},
+                       json={"proposition_id": pid, "debut": f"{JOUR}T16:00:00"},
                        headers=auth(token_a)).status_code == 200
     assert run_relances_sondage(db)["envoyes"] == 0
     assert smtp == []

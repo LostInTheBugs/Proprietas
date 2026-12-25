@@ -1,5 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
+from app.core import audit
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_syndic
 from app.models.user import User, UserCopro
@@ -88,12 +89,24 @@ def get_tresorerie(db: Session = Depends(get_db), user: User = Depends(get_curre
 @router.put("", response_model=CoproOut)
 def update_copro(
     data: CoproUpdate,
+    request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(require_syndic),
 ):
     copro = get_or_create_copro(db, user)
-    for field, value in data.model_dump(exclude_unset=True).items():
+    champs = data.model_dump(exclude_unset=True)
+    if "transparence_comptes" in champs:
+        valeur = (champs["transparence_comptes"] or "").strip()
+        if valeur not in ("prive", "partage"):
+            raise HTTPException(422, "Transparence des comptes : valeur attendue « prive » ou « partage ».")
+        champs["transparence_comptes"] = valeur
+    ancien = copro.transparence_comptes or "prive"
+    for field, value in champs.items():
         setattr(copro, field, value)
+    # Changement de visibilité des comptes des copropriétaires : audité (qui, quand, avant/après).
+    if "transparence_comptes" in champs and champs["transparence_comptes"] != ancien:
+        audit.enregistrer(db, "transparence_comptes", user=user, copro_id=copro.id,
+                          detail=f"{ancien} → {champs['transparence_comptes']}", request=request)
     db.commit()
     db.refresh(copro)
     return copro

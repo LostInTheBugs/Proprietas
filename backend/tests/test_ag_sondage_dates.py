@@ -16,6 +16,12 @@ from app.models.lot import Lot
 from app.routes import ag as routes_ag
 from tests.conftest import _make_membre, auth
 
+# Dates des plages relatives au jour d'exécution : le 12/01/2027, une date fixe serait « aujourd'hui »
+# (ou déjà passée selon l'heure) et les tests casseraient sans qu'aucun code n'ait changé.
+JOUR = (date.today() + timedelta(days=30)).isoformat()
+JOUR_PLUS_1 = (date.today() + timedelta(days=31)).isoformat()
+JOUR_PLUS_2 = (date.today() + timedelta(days=32)).isoformat()
+
 
 @pytest.fixture()
 def envois(monkeypatch):
@@ -44,7 +50,7 @@ def _corps(propositions=None, limite=None, duree=60, **extra):
         "sondage": {
             "date_limite": (limite or datetime.now() + timedelta(days=10)).isoformat(timespec="minutes"),
             "duree_minutes": duree,
-            "propositions": propositions or [{"date": "2027-01-12", "heure_debut": "16:00", "heure_fin": "19:00"}],
+            "propositions": propositions or [{"date": JOUR, "heure_debut": "16:00", "heure_fin": "19:00"}],
         },
     }
     corps.update(extra)
@@ -82,8 +88,8 @@ def _repondre(client, token, ag_id, dispo: dict[int, list[tuple[str, str]]]):
 # ------------------------------------------------------------------ création
 def test_creation_plage_a_la_minute(client, token_a):
     ag = _creer(client, token_a, propositions=[
-        {"date": "2027-01-12", "heure_debut": "16:30", "heure_fin": "19:10"},
-        {"date": "2027-01-14", "heure_debut": "17:45", "heure_fin": "19:00"},
+        {"date": JOUR, "heure_debut": "16:30", "heure_fin": "19:10"},
+        {"date": JOUR_PLUS_2, "heure_debut": "17:45", "heure_fin": "19:00"},
     ], duree=60)
     assert ag["date"] is None
     assert ag["mode_date"] == "sondage"
@@ -99,7 +105,7 @@ def test_creation_plage_a_la_minute(client, token_a):
 
 def test_plage_plus_courte_que_la_duree_refusee_422(client, token_a):
     r = client.post("/api/ag", json=_corps(duree=90, propositions=[
-        {"date": "2027-01-12", "heure_debut": "16:00", "heure_fin": "17:20"}]), headers=auth(token_a))
+        {"date": JOUR, "heure_debut": "16:00", "heure_fin": "17:20"}]), headers=auth(token_a))
     assert r.status_code == 422, r.text
     assert "au moins aussi longue que la durée estimée" in r.text
 
@@ -112,7 +118,7 @@ def test_duree_negative_refusee_422(client, token_a):
 
 def test_fin_avant_debut_refusee_422(client, token_a):
     r = client.post("/api/ag", json=_corps(propositions=[
-        {"date": "2027-01-12", "heure_debut": "19:00", "heure_fin": "18:00"}]), headers=auth(token_a))
+        {"date": JOUR, "heure_debut": "19:00", "heure_fin": "18:00"}]), headers=auth(token_a))
     assert r.status_code == 422, r.text
     assert "après son début" in r.text
 
@@ -122,7 +128,7 @@ def test_creation_sondage_invalide(client, token_a):
     vide = {"mode_date": "sondage", "sondage": {"date_limite": limite, "propositions": []}}
     assert client.post("/api/ag", json=vide, headers=auth(token_a)).status_code == 422
     # date fournie avec un sondage : refusée (elle n'est pas encore fixée)
-    assert client.post("/api/ag", json=_corps(date="2027-01-12"), headers=auth(token_a)).status_code == 422
+    assert client.post("/api/ag", json=_corps(date=JOUR), headers=auth(token_a)).status_code == 422
     # sondage fourni en mode date fixe : refusé
     assert client.post("/api/ag", json={"mode_date": "fixe", "sondage": _corps()["sondage"]},
                        headers=auth(token_a)).status_code == 422
@@ -135,7 +141,7 @@ def test_exemple_de_fred_debut_a_17h30(client, db, copro_a, syndic_a, token_a):
     """Plage 16h-19h, AG de 60 min, une personne disponible 17h30-19h : le meilleur début est 17h30."""
     marie, _ = _immeuble(db, copro_a, syndic_a)
     ag = _creer(client, token_a, propositions=[
-        {"date": "2027-01-12", "heure_debut": "16:00", "heure_fin": "19:00"}], duree=60)
+        {"date": JOUR, "heure_debut": "16:00", "heure_fin": "19:00"}], duree=60)
     pid = _sondage(client, token_a, ag["id"])["propositions"][0]["id"]
     assert _repondre(client, create_access_token(marie.id, copro_a.id), ag["id"],
                      {pid: [("17:30", "19:00")]}).status_code == 200
@@ -237,8 +243,8 @@ def test_departage_personnes_puis_tantiemes_puis_plus_tot(client, db, copro_a, s
 def test_meilleur_debut_par_proposition(client, db, copro_a, syndic_a, token_a):
     marie, _ = _immeuble(db, copro_a, syndic_a)
     ag = _creer(client, token_a, propositions=[
-        {"date": "2027-01-12", "heure_debut": "16:00", "heure_fin": "19:00"},
-        {"date": "2027-01-14", "heure_debut": "16:00", "heure_fin": "19:00"},
+        {"date": JOUR, "heure_debut": "16:00", "heure_fin": "19:00"},
+        {"date": JOUR_PLUS_2, "heure_debut": "16:00", "heure_fin": "19:00"},
     ], duree=60)
     p1, p2 = [p["id"] for p in _sondage(client, token_a, ag["id"])["propositions"]]
     t_marie = create_access_token(marie.id, copro_a.id)
@@ -263,7 +269,7 @@ def test_duree_estimee_modifiable_avant_reponse_puis_409(client, db, copro_a, sy
     assert _heure(_debuts(r.json())[0]["fin"]) == "17:30"
     # Une plage plus courte que la nouvelle durée est refusée.
     r = client.post(f"/api/ag/{ag['id']}/sondage/propositions",
-                    json={"date": "2027-01-13", "heure_debut": "10:00", "heure_fin": "11:00"},
+                    json={"date": JOUR_PLUS_1, "heure_debut": "10:00", "heure_fin": "11:00"},
                     headers=auth(token_a))
     assert r.status_code == 422, r.text
     assert "au moins aussi longue que la durée estimée" in r.json()["detail"]
@@ -285,24 +291,24 @@ def test_validation_debut_candidat_fixe_la_date_et_clot_le_sondage(client, db, c
 
     # Un début hors des candidats (17h45 n'est ni le début de la plage ni celui d'un intervalle) est refusé.
     r = client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                    json={"proposition_id": pid, "debut": "2027-01-12T17:45:00"}, headers=auth(token_a))
+                    json={"proposition_id": pid, "debut": f"{JOUR}T17:45:00"}, headers=auth(token_a))
     assert r.status_code == 422, r.text
     assert "début possible" in r.json()["detail"]
     # Un début candidat sans personne disponible reste retenable : le syndic décide.
     r = client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                    json={"proposition_id": pid, "debut": "2027-01-12T16:00:00"}, headers=auth(token_a))
+                    json={"proposition_id": pid, "debut": f"{JOUR}T16:00:00"}, headers=auth(token_a))
     assert r.status_code == 200, r.text
     out = r.json()
-    assert out["date"] == "2027-01-12" and out["heure"] == "16:00"
+    assert out["date"] == JOUR and out["heure"] == "16:00"
     assert out["statut"] == "projet"                 # le syndic convoque ensuite (décision de Fred)
     assert out["sondage"]["statut"] == "clos"
-    assert out["sondage"]["debut_retenu"].startswith("2027-01-12T16:00")
+    assert out["sondage"]["debut_retenu"].startswith(f"{JOUR}T16:00")
     db.expire_all()
     row = db.query(AgSondage).filter(AgSondage.ag_id == ag["id"]).one()
-    assert row.valide_le is not None and row.debut_retenu == datetime(2027, 1, 12, 16, 0)
+    assert row.valide_le is not None and row.debut_retenu == datetime.fromisoformat(f"{JOUR}T16:00:00")
 
     assert client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                       json={"proposition_id": pid, "debut": "2027-01-12T17:30:00"},
+                       json={"proposition_id": pid, "debut": f"{JOUR}T17:30:00"},
                        headers=auth(token_a)).status_code == 409
     r = _repondre(client, t_marie, ag["id"], {pid: [("17:30", "19:00")]})
     assert r.status_code == 422 and "clos" in r.json()["detail"]
@@ -315,10 +321,10 @@ def test_validation_debut_du_meilleur_candidat(client, db, copro_a, syndic_a, to
     pid = _sondage(client, token_a, ag["id"])["propositions"][0]["id"]
     _repondre(client, create_access_token(marie.id, copro_a.id), ag["id"], {pid: [("17:30", "19:00")]})
     r = client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                    json={"proposition_id": pid, "debut": "2027-01-12T17:30:00"}, headers=auth(token_a))
+                    json={"proposition_id": pid, "debut": f"{JOUR}T17:30:00"}, headers=auth(token_a))
     assert r.status_code == 200, r.text
-    assert (r.json()["date"], r.json()["heure"]) == ("2027-01-12", "17:30")
-    assert r.json()["sondage"]["debut_retenu"].startswith("2027-01-12T17:30")
+    assert (r.json()["date"], r.json()["heure"]) == (JOUR, "17:30")
+    assert r.json()["sondage"]["debut_retenu"].startswith(f"{JOUR}T17:30")
 
 
 # ------------------------------------------------------------------ convocation / date fixe
@@ -336,7 +342,7 @@ def test_convocation_bloquee_sans_date(client, db, copro_a, syndic_a, token_a, e
 
     pid = _sondage(client, token_a, ag["id"])["propositions"][0]["id"]
     client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                json={"proposition_id": pid, "debut": "2027-01-12T16:00:00"}, headers=auth(token_a))
+                json={"proposition_id": pid, "debut": f"{JOUR}T16:00:00"}, headers=auth(token_a))
     r = client.post(f"/api/ag/{ag['id']}/invitations", headers=auth(token_a))
     assert r.status_code == 200, r.text
     assert len(envois) >= 1
@@ -366,17 +372,17 @@ def test_droits_et_isolation_sondage(client, db, copro_a, syndic_a, token_a, tok
 
     assert _repondre(client, t_sans, ag["id"], {pid: [("16:00", "17:00")]}).status_code == 403   # aucun lot
     assert client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                       json={"proposition_id": pid, "debut": "2027-01-12T16:00:00"},
+                       json={"proposition_id": pid, "debut": f"{JOUR}T16:00:00"},
                        headers=auth(t_marie)).status_code == 403                                # pas syndic
     assert client.put(f"/api/ag/{ag['id']}/sondage/duree", json={"duree_minutes": 90},
                       headers=auth(t_marie)).status_code == 403
     assert client.get(f"/api/ag/{ag['id']}/sondage", headers=auth(token_b)).status_code == 404
     assert _repondre(client, token_b, ag["id"], {pid: [("16:00", "17:00")]}).status_code == 404
     assert client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                       json={"proposition_id": pid, "debut": "2027-01-12T16:00:00"},
+                       json={"proposition_id": pid, "debut": f"{JOUR}T16:00:00"},
                        headers=auth(token_b)).status_code == 404
     assert client.post(f"/api/ag/{ag['id']}/sondage/propositions",
-                       json={"date": "2027-01-13", "heure_debut": "10:00", "heure_fin": "11:00"},
+                       json={"date": JOUR_PLUS_1, "heure_debut": "10:00", "heure_fin": "11:00"},
                        headers=auth(token_b)).status_code == 404
     # Le syndic propriétaire d'un lot répond comme les autres.
     assert _repondre(client, token_a, ag["id"], {pid: [("16:00", "17:00")]}).status_code == 200
@@ -402,21 +408,21 @@ def test_propositions_modifiables_sans_reponse_puis_409(client, db, copro_a, syn
     _immeuble(db, copro_a, syndic_a)
     ag = _creer(client, token_a)
     r = client.post(f"/api/ag/{ag['id']}/sondage/propositions",
-                    json={"date": "2027-01-13", "heure_debut": "10:00", "heure_fin": "12:00"},
+                    json={"date": JOUR_PLUS_1, "heure_debut": "10:00", "heure_fin": "12:00"},
                     headers=auth(token_a))
     assert r.status_code == 200, r.text
     assert len(r.json()["propositions"]) == 2
     pid = r.json()["propositions"][-1]["id"]
 
     r = client.put(f"/api/sondage-propositions/{pid}",
-                   json={"date": "2027-01-13", "heure_debut": "09:00", "heure_fin": "11:00"},
+                   json={"date": JOUR_PLUS_1, "heure_debut": "09:00", "heure_fin": "11:00"},
                    headers=auth(token_a))
     assert r.status_code == 200, r.text
-    assert [d["debut"] for d in r.json()["propositions"][-1]["debuts"]] == ["2027-01-13T09:00:00"]
+    assert [d["debut"] for d in r.json()["propositions"][-1]["debuts"]] == [f"{JOUR_PLUS_1}T09:00:00"]
 
     # Une plage identique à une autre est refusée.
     assert client.post(f"/api/ag/{ag['id']}/sondage/propositions",
-                       json={"date": "2027-01-12", "heure_debut": "16:00", "heure_fin": "19:00"},
+                       json={"date": JOUR, "heure_debut": "16:00", "heure_fin": "19:00"},
                        headers=auth(token_a)).status_code == 409
 
     r = client.delete(f"/api/sondage-propositions/{pid}", headers=auth(token_a))
@@ -427,10 +433,10 @@ def test_propositions_modifiables_sans_reponse_puis_409(client, db, copro_a, syn
     # Première réponse : les propositions et la durée sont figées (409 sur ajout, modification, suppression).
     assert _repondre(client, token_a, ag["id"], {pid: [("16:00", "17:00")]}).status_code == 200
     assert client.post(f"/api/ag/{ag['id']}/sondage/propositions",
-                       json={"date": "2027-01-14", "heure_debut": "09:00", "heure_fin": "10:00"},
+                       json={"date": JOUR_PLUS_2, "heure_debut": "09:00", "heure_fin": "10:00"},
                        headers=auth(token_a)).status_code == 409
     assert client.put(f"/api/sondage-propositions/{pid}",
-                      json={"date": "2027-01-12", "heure_debut": "17:00", "heure_fin": "19:00"},
+                      json={"date": JOUR, "heure_debut": "17:00", "heure_fin": "19:00"},
                       headers=auth(token_a)).status_code == 409
     assert client.delete(f"/api/sondage-propositions/{pid}", headers=auth(token_a)).status_code == 409
     assert client.put(f"/api/ag/{ag['id']}/sondage/duree", json={"duree_minutes": 90},
@@ -465,11 +471,11 @@ def test_migration_convertit_les_creneaux_en_intervalles(tmp_path):
         c.execute(text("INSERT INTO ag_sondages (id, ag_id, date_limite, statut, cree_le) VALUES "
                        "(1, 1, '2027-01-01 12:00:00', 'ouvert', '2026-12-01 12:00:00')"))
         c.execute(text("INSERT INTO ag_sondage_propositions (id, sondage_id, date, heure_debut, heure_fin, ordre) "
-                       "VALUES (1, 1, '2027-01-12', '16:00', '19:00', 0)"))
+                       "VALUES (1, 1, :jour, '16:00', '19:00', 0)"), {"jour": JOUR})
         for i, h in enumerate((16, 17, 18), start=1):
             c.execute(text("INSERT INTO ag_sondage_creneaux (id, proposition_id, debut, fin) "
                            "VALUES (:i, 1, :d, :f)"),
-                      {"i": i, "d": f"2027-01-12 {h}:00:00", "f": f"2027-01-12 {h + 1}:00:00"})
+                      {"i": i, "d": f"{JOUR} {h}:00:00", "f": f"{JOUR} {h + 1}:00:00"})
         # Marie : 16h, 17h et 18h (trois créneaux contigus) ; Paul : 17h et 18h.
         for i in (1, 2, 3):
             c.execute(text("INSERT INTO ag_sondage_reponses (creneau_id, personne_id, repondu_le) "
@@ -488,11 +494,11 @@ def test_migration_convertit_les_creneaux_en_intervalles(tmp_path):
                                 "ORDER BY personne_id")).all()
         duree, retenu = c.execute(text("SELECT duree_minutes, debut_retenu FROM ag_sondages")).one()
     assert [(r[0], datetime.fromisoformat(str(r[1])), datetime.fromisoformat(str(r[2]))) for r in lignes] == [
-        (1, datetime(2027, 1, 12, 16, 0), datetime(2027, 1, 12, 19, 0)),
-        (2, datetime(2027, 1, 12, 17, 0), datetime(2027, 1, 12, 19, 0)),
+        (1, datetime.fromisoformat(f"{JOUR}T16:00:00"), datetime.fromisoformat(f"{JOUR}T19:00:00")),
+        (2, datetime.fromisoformat(f"{JOUR}T17:00:00"), datetime.fromisoformat(f"{JOUR}T19:00:00")),
     ]
     assert duree == 60
-    assert datetime.fromisoformat(str(retenu)) == datetime(2027, 1, 12, 17, 0)
+    assert datetime.fromisoformat(str(retenu)) == datetime.fromisoformat(f"{JOUR}T17:00:00")
 
     # Retour arrière : les créneaux d'une heure et leurs réponses sont reconstruits.
     command.downgrade(cfg, "b4c7d9e1f2a3")

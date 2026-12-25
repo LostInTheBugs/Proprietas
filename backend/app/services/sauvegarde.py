@@ -69,6 +69,7 @@ TABLES = [
     "ag_sondage_disponibilites", "resolutions", "votes", "invitations",
     "ag_reponses", "votes_correspondance", "notifications_pv", "carnet_entretien", "travaux", "relances", "actes_recouvrement", "messages",
     "mandats", "plans_reglement", "plans_reglement_lignes", "plans_reglement_rappels",
+    "echeanciers_envoyes",
 ]
 # Comptes cités dans des colonnes JSON (pas de clé étrangère) : exportés et renumérotés à l'import.
 #   mandats.membres : [{"personne_id", "nom"}] ; resolutions.mandat_personnes : [id].
@@ -107,6 +108,7 @@ PAR_PARENT = {
     "relances": ("lot_id", "lots"),
     "plans_reglement_lignes": ("plan_id", "plans_reglement"),
     "plans_reglement_rappels": ("plan_id", "plans_reglement"),
+    "echeanciers_envoyes": ("exercice_id", "exercices"),
 }
 # Colonnes jamais exportées.
 EXCLUES = {
@@ -136,6 +138,7 @@ VIDES_SANS_DONNEES_PERSONNELLES = {
     "releve_lignes": ("libelle",),       # libellés de la banque : noms des personnes des virements
     "mutations": ("vendeur_nom", "acquereur_nom", "notaire", "notes"),
     "messages": ("corps", "destinataires", "erreurs", "pieces_jointes"),
+    "echeanciers_envoyes": ("nom", "destinataire", "message"),
 }
 
 
