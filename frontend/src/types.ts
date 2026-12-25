@@ -36,6 +36,17 @@ export interface Copro {
   fonds_travaux_depuis: number | null;
   fonds_travaux_compte: string;
   compte_bancaire_separe: string;
+  // Comptes bancaires (tâche 153) : compte du syndicat et compte séparé du fonds de travaux.
+  compte_syndicat_titulaire?: string;
+  compte_syndicat_banque?: string;
+  compte_syndicat_bic?: string;
+  fonds_travaux_titulaire?: string;
+  fonds_travaux_banque?: string;
+  fonds_travaux_iban?: string;
+  fonds_travaux_bic?: string;
+  fonds_travaux_type?: string;
+  fonds_travaux_versement?: string;
+  compte_bancaire_modifie_le?: string | null;
   smtp_host: string;
   smtp_port: number;
   smtp_user: string;
@@ -116,6 +127,18 @@ export interface Tresorerie {
   fonds_travaux_compte: string;
   fonds_travaux_taux_pct: number;
   fonds_travaux_solde: number; // encaissements − dépenses du fonds de travaux
+  // Comptes bancaires (tâche 153) — visibles des copropriétaires, lecture seule.
+  compte_syndicat_titulaire?: string;
+  compte_syndicat_banque?: string;
+  compte_syndicat_bic?: string;
+  fonds_travaux_titulaire?: string;
+  fonds_travaux_banque?: string;
+  fonds_travaux_iban?: string;
+  fonds_travaux_bic?: string;
+  fonds_travaux_type?: string;
+  fonds_travaux_type_label?: string;
+  fonds_travaux_versement?: string; // mode effectif : "direct" | "syndicat"
+  compte_bancaire_modifie_le?: string | null;
 }
 
 export interface Lot {
