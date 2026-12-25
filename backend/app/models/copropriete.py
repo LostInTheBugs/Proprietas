@@ -21,6 +21,22 @@ class Copropriete(Base):
     fonds_travaux_depuis = Column(Integer, nullable=True)
     fonds_travaux_compte = Column(String, default="")
     compte_bancaire_separe = Column(String, default="")
+    # Comptes bancaires (tâche 153). compte_bancaire_separe = IBAN du compte du syndicat (l'IBAN
+    # unique existant reste en place, sans perte) ; le compte séparé du fonds de travaux (loi
+    # 65-557, art. 14-2-1 : versé sur un compte bancaire séparé, rémunéré) a ses propres champs.
+    compte_syndicat_titulaire = Column(String, default="")
+    compte_syndicat_banque = Column(String, default="")
+    compte_syndicat_bic = Column(String, default="")
+    fonds_travaux_titulaire = Column(String, default="")
+    fonds_travaux_banque = Column(String, default="")
+    fonds_travaux_iban = Column(String, default="")
+    fonds_travaux_bic = Column(String, default="")
+    # "" | courant | livret_a | livret_autre | terme | autre
+    fonds_travaux_type = Column(String, default="")
+    # "" (défaut : « syndicat » si le type est un livret, sinon « direct ») | direct | syndicat
+    fonds_travaux_versement = Column(String, default="")
+    # Dernière modification d'un IBAN ou d'un BIC (rappel dans les e-mails suivants).
+    compte_bancaire_modifie_le = Column(DateTime, nullable=True)
     # Envoi des convocations par email
     smtp_host = Column(String, default="")
     smtp_port = Column(Integer, default=587)

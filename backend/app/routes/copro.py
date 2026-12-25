@@ -6,11 +6,14 @@ from app.core.deps import get_current_user, require_syndic
 from app.models.user import User, UserCopro
 from app.models.copropriete import Copropriete
 from app.models.mouvement import Mouvement
-from app.schemas import CoproOut, CoproUpdate, TresorerieOut
+from app.schemas import CoproOut, CoproUpdate, MouvementOut, TransfertFondsTravauxIn, TresorerieOut
 from app.services.two_factor import politique_defaut
 from app.services import dossiers as dossiers_service
+from app.services import comptes_bancaires
 from app.services import reprise
 from app.core.money import D, arrondi, somme
+from app.models.exercice import Exercice
+from datetime import datetime
 
 router = APIRouter(prefix="/api/copro", tags=["copro"])
 
@@ -83,6 +86,17 @@ def get_tresorerie(db: Session = Depends(get_db), user: User = Depends(get_curre
         fonds_travaux_compte=copro.fonds_travaux_compte or "",
         fonds_travaux_taux_pct=copro.fonds_travaux_taux_pct or D(0),
         fonds_travaux_solde=t["fonds_travaux"],
+        compte_syndicat_titulaire=copro.compte_syndicat_titulaire or "",
+        compte_syndicat_banque=copro.compte_syndicat_banque or "",
+        compte_syndicat_bic=copro.compte_syndicat_bic or "",
+        fonds_travaux_titulaire=copro.fonds_travaux_titulaire or "",
+        fonds_travaux_banque=copro.fonds_travaux_banque or "",
+        fonds_travaux_iban=copro.fonds_travaux_iban or "",
+        fonds_travaux_bic=copro.fonds_travaux_bic or "",
+        fonds_travaux_type=copro.fonds_travaux_type or "",
+        fonds_travaux_type_label=comptes_bancaires.type_fonds_travaux_label(copro),
+        fonds_travaux_versement=comptes_bancaires.mode_versement(copro),
+        compte_bancaire_modifie_le=copro.compte_bancaire_modifie_le,
     )
 
 
@@ -100,13 +114,99 @@ def update_copro(
         if valeur not in ("prive", "partage"):
             raise HTTPException(422, "Transparence des comptes : valeur attendue « prive » ou « partage ».")
         champs["transparence_comptes"] = valeur
+    # Comptes bancaires (tâche 153) : IBAN (clé mod 97) et BIC validés côté serveur, 422 clair.
+    for champ, (libelle, genre) in CHAMPS_BANCAIRES_CONTROLES.items():
+        if champ not in champs:
+            continue
+        try:
+            if genre == "iban":
+                comptes_bancaires.valider_iban(champs[champ], libelle)
+                champs[champ] = (comptes_bancaires.formater_iban(champs[champ])
+                                 if (champs[champ] or "").strip() else "")
+            else:
+                champs[champ] = comptes_bancaires.valider_bic(champs[champ], libelle)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+    if "fonds_travaux_type" in champs:
+        valeur = (champs["fonds_travaux_type"] or "").strip()
+        if valeur and valeur not in comptes_bancaires.TYPES_FONDS_TRAVAUX:
+            raise HTTPException(422, "Type de compte du fonds de travaux inconnu : "
+                                     + ", ".join(comptes_bancaires.TYPES_FONDS_TRAVAUX) + " (ou vide).")
+        champs["fonds_travaux_type"] = valeur
+    if "fonds_travaux_versement" in champs:
+        valeur = (champs["fonds_travaux_versement"] or "").strip()
+        if valeur and valeur not in comptes_bancaires.MODES_VERSEMENT:
+            raise HTTPException(422, "Versement du fonds de travaux : valeurs acceptées « direct », "
+                                     "« syndicat » ou vide (défaut selon le type de compte).")
+        champs["fonds_travaux_versement"] = valeur
     ancien = copro.transparence_comptes or "prive"
+    anciens_bancaires = {c: (getattr(copro, c) or "") for c in CHAMPS_BANCAIRES_AUDITES}
     for field, value in champs.items():
         setattr(copro, field, value)
     # Changement de visibilité des comptes des copropriétaires : audité (qui, quand, avant/après).
     if "transparence_comptes" in champs and champs["transparence_comptes"] != ancien:
         audit.enregistrer(db, "transparence_comptes", user=user, copro_id=copro.id,
                           detail=f"{ancien} → {champs['transparence_comptes']}", request=request)
+    # Fraude au changement d'IBAN : toute modification d'un IBAN ou d'un BIC est AUDITÉE (ancienne et
+    # nouvelle valeur) et datée ; les documents suivants portent un avertissement pendant 30 jours.
+    changements = [f"{CHAMPS_BANCAIRES_CONTROLES[c][0]} : « {anciens_bancaires[c]} » → « {getattr(copro, c) or ''} »"
+                   for c in CHAMPS_BANCAIRES_AUDITES if anciens_bancaires[c] != (getattr(copro, c) or "")]
+    if changements:
+        copro.compte_bancaire_modifie_le = datetime.now()
+        audit.enregistrer(db, "coordonnees_bancaires", user=user, copro_id=copro.id,
+                          detail="Coordonnées bancaires — " + " ; ".join(changements), request=request)
     db.commit()
     db.refresh(copro)
     return copro
+
+
+# Champs des comptes bancaires contrôlés à l'enregistrement (libellé affiché, genre de contrôle).
+CHAMPS_BANCAIRES_CONTROLES = {
+    "compte_bancaire_separe": ("IBAN du compte du syndicat", "iban"),
+    "compte_syndicat_bic": ("BIC du compte du syndicat", "bic"),
+    "fonds_travaux_iban": ("IBAN du compte du fonds de travaux", "iban"),
+    "fonds_travaux_bic": ("BIC du compte du fonds de travaux", "bic"),
+}
+CHAMPS_BANCAIRES_AUDITES = tuple(CHAMPS_BANCAIRES_CONTROLES)
+
+
+@router.post("/transfert-fonds-travaux", response_model=MouvementOut)
+def transfert_fonds_travaux(
+    data: TransfertFondsTravauxIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_syndic),
+):
+    """Virement interne du compte du syndicat vers le compte du fonds de travaux (choix b, tâche 153).
+
+    Quand les copropriétaires versent le fonds de travaux sur le compte du syndicat, le syndic
+    transfère ensuite sur le compte dédié. Un seul mouvement (type « transfert ») débite le compte
+    du syndicat et crédite celui du fonds de travaux : il ne touche ni aux comptes des
+    copropriétaires (aucun lot, aucun appel) ni à la régularisation des charges.
+    """
+    copro = get_or_create_copro(db, user)
+    if data.montant is None or data.montant <= 0:
+        raise HTTPException(422, "Le montant du transfert doit être positif.")
+    ex = None
+    if data.exercice_id is not None:
+        ex = db.query(Exercice).filter(Exercice.id == data.exercice_id,
+                                       Exercice.copropriete_id == copro.id).first()
+        if ex is None:
+            raise HTTPException(422, "Cet exercice n'appartient pas à la copropriété.")
+    else:
+        ex = (db.query(Exercice).filter(Exercice.copropriete_id == copro.id, Exercice.annee == data.date.year).first()
+              or db.query(Exercice).filter(Exercice.copropriete_id == copro.id)
+              .order_by(Exercice.annee.desc()).first())
+        if ex is None:
+            raise HTTPException(422, "Aucun exercice : créez d'abord l'exercice du transfert.")
+    m = Mouvement(copropriete_id=copro.id, exercice_id=ex.id, date=data.date,
+                  libelle=(data.libelle or "").strip() or comptes_bancaires.LIBELLE_TRANSFERT,
+                  type=comptes_bancaires.TYPE_TRANSFERT, categorie=comptes_bancaires.CATEGORIE_TRANSFERT,
+                  montant=arrondi(data.montant), hors_banque=False)
+    db.add(m)
+    db.flush()
+    audit.enregistrer(db, "transfert_fonds_travaux", user=user, copro_id=copro.id, request=request,
+                      detail=f"Transfert #{m.id} : {m.montant} € du compte du syndicat vers le compte du fonds de travaux")
+    db.commit()
+    db.refresh(m)
+    return m

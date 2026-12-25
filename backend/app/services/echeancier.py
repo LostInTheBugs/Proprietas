@@ -13,7 +13,7 @@ from app.core.money import D, arrondi, somme
 from app.models.appel import AppelFonds
 from app.models.mouvement import Mouvement
 from app.models.user import User
-from app.services import ensembles, recouvrement
+from app.services import comptes_bancaires, ensembles, recouvrement
 from app.services.emailer import adresse_publique
 from app.services.pdf_base import fmt_eur
 
@@ -37,6 +37,19 @@ def _totaux(lignes) -> dict:
     return {"appele": arrondi(somme(l["appele"] for l in lignes)),
             "regle": arrondi(somme(l["regle"] for l in lignes)),
             "reste": arrondi(somme(l["reste"] for l in lignes))}
+
+
+def montants_paiement(e: dict) -> tuple:
+    """Charges et fonds de travaux de l'appel à venir (à défaut, total appelé de l'exercice).
+
+    L'appel à venir porte sa ventilation charges / fonds de travaux ; sans appel à venir, on retombe
+    sur les totaux de l'exercice."""
+    p = e.get("prochaine")
+    if p:
+        return p.get("charges", 0), p.get("fonds", 0)
+    lignes = e.get("lignes") or []
+    return (arrondi(somme(l.get("charges", 0) for l in lignes)),
+            arrondi(somme(l.get("fonds", 0) for l in lignes)))
 
 
 def _avoirs(db: Session, ids: set[int], exercice, appels: dict) -> list[dict]:
@@ -180,10 +193,10 @@ def texte_email(copro, e: dict) -> tuple[str, str]:
     if e["total_avoirs"] > SEUIL:
         lignes.append(f"Avoirs (crédit constaté en AG) : {fmt_eur(e['total_avoirs'])}")
     lignes.append("")
-    compte = (copro.compte_bancaire_separe or "").strip()
-    if compte:
-        lignes += ["Règlement par virement à l'ordre du syndicat des copropriétaires :",
-                   f"  IBAN : {compte}", ""]
+    charges, fonds = montants_paiement(e)
+    bloc = comptes_bancaires.lignes_paiement_complet(copro, charges, fonds)
+    if bloc:
+        lignes += bloc + [""]
     lignes += [RAPPEL, ""]
     url = adresse_publique(copro)
     if url:
