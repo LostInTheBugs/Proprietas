@@ -455,6 +455,9 @@ def importer(db: Session, contenu: io.BufferedIOBase, importeur, stockage, mot_d
         # Ancienne sauvegarde (sans table des dossiers) : dossiers par défaut et rangement par catégorie.
         if not (donnees.get("dossiers_documents") or []):
             dossiers_service.ranger_documents_sans_dossier(db, nouvelle_copro)
+        else:
+            # Sauvegarde antérieure à la tâche 154 : « Devis et factures » est scindé en Devis + Factures.
+            dossiers_service.migrer_dossiers_devis_factures(db, nouvelle_copro)
         # Nom déjà pris sur l'instance (restauration à côté de l'original) : on le distingue.
         tc = _table("coproprietes")
         nom = donnees["coproprietes"][0].get("nom", "")

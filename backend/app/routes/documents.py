@@ -153,8 +153,8 @@ def _deposer_fichier(db: Session, copro, categorie: str, libelle: str, ext: str,
         except StockageIndisponible as e2:
             raise _indisponible(e2) from e2
     if dossier_id is None:
-        # Dossier par défaut de la catégorie (même correspondance que la migration) : PV → Assemblées,
-        # facture/devis → Devis et factures, etc. ; catégorie inconnue → Divers.
+        # Dossier par défaut de la catégorie (même correspondance que les migrations) : PV → Assemblées,
+        # facture → Factures, devis → Devis, contrat → Contrats ; catégorie inconnue → Divers.
         dossier = dossiers_service.dossier_par_categorie(db, copro.id, categorie)
         dossier_id = dossier.id if dossier is not None else None
     doc = Document(

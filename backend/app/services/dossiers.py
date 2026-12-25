@@ -1,9 +1,12 @@
 """Dossiers de rangement des Documents : dossiers par défaut et correspondance catégorie → dossier.
 
 Les dossiers par défaut sont créés à la création d'une copropriété (routes/copro.py, routes/auth.py),
-pour les copropriétés existantes par la migration Alembic (b3c7e2f1a9d4) et à la restauration d'une
-ancienne sauvegarde (services/sauvegarde.py). La CATÉGORIE du document est conservée : elle continue
-de servir au rangement sur le drive (core/drive.py DOSSIERS) et aux filtres de l'écran.
+pour les copropriétés existantes par les migrations Alembic (b3c7e2f1a9d4, puis e4b7c2a9d1f6 qui scinde
+« Devis et factures » en « Devis » et « Factures ») et à la restauration d'une ancienne sauvegarde
+(services/sauvegarde.py). Une facture rattachée à un contrat reste une facture : elle va dans
+« Factures » (la catégorie, seule, décide) ; seuls les contrats, avenants et attestations d'assurance
+vont dans « Contrats ». La CATÉGORIE du document est conservée : elle continue de servir au rangement
+sur le drive (core/drive.py DOSSIERS) et aux filtres de l'écran.
 """
 from sqlalchemy.orm import Session
 
@@ -11,18 +14,19 @@ from app.models.document import Document
 from app.models.dossier import DossierDocument
 
 DOSSIERS_DEFAUT = (
-    "Assemblées", "Comptabilité", "Contrats", "Devis et factures",
+    "Assemblées", "Comptabilité", "Contrats", "Devis", "Factures",
     "Diagnostics", "Règlement de copropriété", "Travaux", "Divers",
 )
 DOSSIER_DIVERS = "Divers"
+ANCIEN_DOSSIER_DEVIS_FACTURES = "Devis et factures"
 
 # Catégorie d'un document (routes/documents.py CATEGORIES) → dossier par défaut.
 # Une catégorie inconnue (ou vide) va dans « Divers ». Même table que la migration b3c7e2f1a9d4.
 CORRESPONDANCE_CATEGORIE = {
     "pv": "Assemblées",
     "convocation": "Assemblées",
-    "facture": "Devis et factures",
-    "devis": "Devis et factures",
+    "facture": "Factures",
+    "devis": "Devis",
     "contrat": "Contrats",
     "assurance": "Contrats",
     "diagnostic": "Diagnostics",
@@ -93,5 +97,77 @@ def ranger_documents_sans_dossier(db: Session, copro_id: int) -> int:
                                          Document.dossier_id.is_(None)).all():
         doc.dossier_id = dossiers[nom_dossier_par_categorie(doc.categorie)].id
         n += 1
+    db.flush()
+    return n
+
+
+def _racines(db: Session, copro_id: int) -> list[DossierDocument]:
+    return (db.query(DossierDocument)
+            .filter(DossierDocument.copropriete_id == copro_id, DossierDocument.parent_id.is_(None))
+            .order_by(DossierDocument.ordre, DossierDocument.id).all())
+
+
+def _renumeroter(racines: list[DossierDocument]) -> None:
+    """Dossiers par défaut dans l'ordre de DOSSIERS_DEFAUT (1..9), dossiers de l'utilisateur après."""
+    par_nom: dict[str, DossierDocument] = {}
+    for d in racines:
+        par_nom.setdefault(d.nom, d)
+    perso = [d for d in racines if d.nom not in DOSSIERS_DEFAUT]
+    for i, nom in enumerate(DOSSIERS_DEFAUT, 1):
+        if nom in par_nom:
+            par_nom[nom].ordre = i
+    for j, d in enumerate(perso, len(DOSSIERS_DEFAUT) + 1):
+        d.ordre = j
+
+
+def migrer_dossiers_devis_factures(db: Session, copro_id: int) -> int:
+    """Scinde l'ancien dossier par défaut « Devis et factures » en « Devis » et « Factures ».
+
+    - « Devis et factures » est renommé « Factures » (même identifiant : ses sous-dossiers créés par
+      l'utilisateur restent dessous) ; « Devis » est créé s'il manque (et « Factures » aussi s'il
+      existait déjà un dossier « Factures » à l'utilisateur ou si l'ancien dossier a été supprimé).
+    - Seuls les documents restés À LA RACINE d'un dossier par défaut sont déplacés : devis → « Devis »,
+      facture → « Factures », facture encore à la racine de « Contrats » → « Factures ». Un document
+      déplacé à la main dans un autre dossier ou dans un sous-dossier ne bouge jamais.
+    - Les dossiers par défaut reprennent l'ordre de DOSSIERS_DEFAUT ; les dossiers de l'utilisateur
+      passent après.
+
+    Renvoie le nombre de documents déplacés (flush, sans commit). Une copropriété sans dossier à la
+    racine n'est pas touchée : dossier_par_categorie créera les dossiers par défaut à l'usage.
+    """
+    db.flush()
+    racines = _racines(db, copro_id)
+    if not racines:
+        return 0
+    par_nom: dict[str, DossierDocument] = {}
+    for d in racines:
+        par_nom.setdefault(d.nom, d)
+    ancien = par_nom.get(ANCIEN_DOSSIER_DEVIS_FACTURES)
+    if ancien is not None and "Factures" not in par_nom:
+        ancien.nom = "Factures"
+        par_nom["Factures"] = ancien
+    for nom, i in (("Devis", 4), ("Factures", 5)):
+        if nom not in par_nom:
+            d = DossierDocument(copropriete_id=copro_id, nom=nom, parent_id=None, ordre=i)
+            db.add(d)
+            db.flush()
+            par_nom[nom] = d
+    _renumeroter(_racines(db, copro_id))
+    factures_id = par_nom["Factures"].id
+    cibles_facture = {factures_id}
+    if ancien is not None:
+        cibles_facture.add(ancien.id)
+    if "Contrats" in par_nom:
+        cibles_facture.add(par_nom["Contrats"].id)
+    n = 0
+    for doc in db.query(Document).filter(Document.copropriete_id == copro_id,
+                                         Document.dossier_id.isnot(None)).all():
+        cat = (doc.categorie or "").strip()
+        if cat == "devis" and ancien is not None and doc.dossier_id == ancien.id:
+            doc.dossier_id = par_nom["Devis"].id
+            n += 1
+        elif cat == "facture" and doc.dossier_id in cibles_facture and doc.dossier_id != factures_id:
+            doc.dossier_id = factures_id
+            n += 1
     db.flush()
     return n

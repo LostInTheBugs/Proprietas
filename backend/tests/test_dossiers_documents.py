@@ -16,7 +16,7 @@ from app.routes import documents as route_documents
 from tests.conftest import _make_membre, auth
 from tests.test_sauvegarde import MDP, _export, _import
 
-DOSSIERS = ["Assemblées", "Comptabilité", "Contrats", "Devis et factures", "Diagnostics",
+DOSSIERS = ["Assemblées", "Comptabilité", "Contrats", "Devis", "Factures", "Diagnostics",
             "Règlement de copropriété", "Travaux", "Divers"]
 PDF = b"%PDF-1.4 contenu de test"
 
@@ -59,8 +59,8 @@ def test_migration_cree_les_dossiers_et_range_par_categorie(tmp_path):
     url = f"sqlite:///{tmp_path / 'm.db'}"
     cfg = demarrage.config_alembic(url)
     command.upgrade(cfg, "a135b7c2d9e4")
-    documents = [("pv", "Assemblées"), ("convocation", "Assemblées"), ("facture", "Devis et factures"),
-                 ("devis", "Devis et factures"), ("contrat", "Contrats"), ("assurance", "Contrats"),
+    documents = [("pv", "Assemblées"), ("convocation", "Assemblées"), ("facture", "Factures"),
+                 ("devis", "Devis"), ("contrat", "Contrats"), ("assurance", "Contrats"),
                  ("diagnostic", "Diagnostics"), ("autre", "Divers"), ("categorie_inconnue", "Divers")]
     moteur = create_engine(url)
     with moteur.begin() as c:
@@ -75,7 +75,7 @@ def test_migration_cree_les_dossiers_et_range_par_categorie(tmp_path):
         lignes = c.execute(text("select nom, parent_id, ordre from dossiers_documents "
                                 "where copropriete_id = 1 order by ordre")).fetchall()
         assert [l[0] for l in lignes] == DOSSIERS
-        assert all(l[1] is None for l in lignes) and [l[2] for l in lignes] == list(range(1, 9))
+        assert all(l[1] is None for l in lignes) and [l[2] for l in lignes] == list(range(1, 10))
         ids = {nom: ident for ident, nom in c.execute(text("select id, nom from dossiers_documents")).fetchall()}
         for i, (categorie, dossier) in enumerate(documents, 1):
             cat, dossier_id = c.execute(text("select categorie, dossier_id from documents where id = :i"),
@@ -103,8 +103,8 @@ def test_dossiers_par_defaut_a_la_creation_d_une_copropriete(client, db, copro_a
 
 def test_documents_crees_automatiquement_dans_le_bon_dossier(client, db, copro_a, token_a):
     """Téléversement par catégorie ET pièce jointe de message (création automatique) : bon dossier."""
-    attendus = {"pv": "Assemblées", "convocation": "Assemblées", "facture": "Devis et factures",
-                "devis": "Devis et factures", "contrat": "Contrats", "assurance": "Contrats",
+    attendus = {"pv": "Assemblées", "convocation": "Assemblées", "facture": "Factures",
+                "devis": "Devis", "contrat": "Contrats", "assurance": "Contrats",
                 "diagnostic": "Diagnostics", "autre": "Divers", "inconnue": "Divers"}
     for categorie, dossier in attendus.items():
         doc = _upload(client, token_a, categorie=categorie, libelle=f"Doc {categorie}")
@@ -114,7 +114,7 @@ def test_documents_crees_automatiquement_dans_le_bon_dossier(client, db, copro_a
     piece = route_documents.ajouter_document_depuis_contenu(db, copro_a, "attestation.pdf", PDF)
     db.expire_all()
     assert db.get(Document, piece.id).dossier_id == _dossier(db, copro_a, "Divers").id
-    assert db.query(DossierDocument).filter(DossierDocument.copropriete_id == copro_a.id).count() == 8
+    assert db.query(DossierDocument).filter(DossierDocument.copropriete_id == copro_a.id).count() == 9
 
 
 # ---------------------------------------------------------------- arbre et comptes
@@ -315,11 +315,11 @@ def test_sauvegarde_ancienne_sans_dossiers_restauree(client, db, copro_a, copro_
     assert [d["nom"] for d in arbre["dossiers"]] == DOSSIERS
     par_nom = {d["nom"]: d for d in arbre["dossiers"]}
     assert par_nom["Assemblées"]["nb_documents"] == 1
-    assert par_nom["Devis et factures"]["nb_documents"] == 1
+    assert par_nom["Factures"]["nb_documents"] == 1
     assert arbre["sans_dossier"] == 0 and arbre["total"] == 2
     docs = {d["libelle"]: d for d in client.get("/api/documents", headers=auth(tok)).json()}
     assert docs["PV AG 2025"]["dossier_id"] == par_nom["Assemblées"]["id"]
-    assert docs["Facture EDF"]["dossier_id"] == par_nom["Devis et factures"]["id"]
+    assert docs["Facture EDF"]["dossier_id"] == par_nom["Factures"]["id"]
     assert any("dossiers_documents" in a for a in r.json().get("avertissements", [])) is False
 
 
