@@ -175,7 +175,7 @@ export interface Appel {
   inclut_fonds_travaux: boolean;
   fonds_travaux_montant: number | null;
   cle_id?: number | null;       // appel sur une seule clé ; null : réparti comme le budget
-  nature?: "provisions" | "travaux";   // travaux : hors budget, hors régularisation
+  nature?: "provisions" | "travaux" | "arrieres";   // travaux : hors budget, hors régularisation ; arrieres : constatés en AG
   paye?: boolean;               // au moins un encaissement est imputé sur cet appel
   nb_mouvements?: number;       // mouvements rattachés (tous types)
   parts: AppelLot[];
@@ -190,6 +190,7 @@ export interface Mouvement {
   montant: number;
   lot_id: number | null;
   appel_id: number | null;
+  appel_libelle?: string;
   piece_path: string;
   exercice_id?: number;
   contrat_id?: number | null;   // contrat rattaché
@@ -244,13 +245,13 @@ export interface Recap {
   exercice_id: number;
   annee: number;
   budget_previsionnel: number;
-  encaisse: number;
+  encaisse: number | null;             // null pour un copropriétaire (total de tous les lots, masqué)
   depense: number;
   solde_caisse: number;
   tresorerie_syndicat: number;        // solde de la base de l'historique + mouvements depuis
   tresorerie_fonds_travaux: number;
   tresorerie_depuis: string | null;   // date du solde bancaire de départ (null : la trésorerie part de 0)
-  fonds_travaux_encaisse: number;
+  fonds_travaux_encaisse: number | null;
   appels_en_cours: number;
   nb_lots: number;
   regime_petite_copro: boolean;
@@ -613,6 +614,7 @@ export interface DecompteLigne {
   restant_du_charges?: number;
   restant_du_fonds?: number;
   echu: boolean;
+  lettre?: boolean;
 }
 
 export interface RecouvrementActe {
@@ -869,6 +871,30 @@ export interface PlanReglementLigne {
   rappel_actif: boolean;
   statut: string;
   statut_label: string;
+  appel_id: number | null;
+  appel_libelle: string;
+  appel_exercice_id: number | null;
+  appel_exercice_annee: number | null;
+  appele: boolean;
+  credit_impute: boolean;
+}
+
+export interface PlanReglementCreditResult {
+  ligne_id: number;
+  exercice_id: number;
+  exercice_annee: number;
+  credit: number;
+  impute: number;
+  avoirs: { id: number; appel_id: number; montant: number; libelle: string }[];
+}
+
+export interface AppelLettrage {
+  id: number;
+  libelle: string;
+  nature: string;
+  exercice_annee: number;
+  date_echeance: string | null;
+  restant_du: number;
 }
 
 export interface PlanReglement {
@@ -928,6 +954,7 @@ export interface PlanReglementLigneTableau {
   statut: string;
   statut_label: string;
   date_constat: string | null;
+  appele: boolean;
 }
 
 export interface PlanReglementTableauBord {
@@ -952,4 +979,26 @@ export interface PlanReglementEnvoi {
   sans_email: number;
   deja_envoyes: number;
   erreurs: string[];
+}
+
+export interface PlanReglementArrieresLigne {
+  ligne_id: number;
+  lot_id: number;
+  lot_numero: string;
+  personne_nom: string;
+  montant: number;
+  echeance: string | null;
+  action: "creer" | "deja_appele" | "credit" | "nul";
+  motif: string;
+  appel_id: number | null;
+}
+
+export interface PlanReglementArrieres {
+  exercice_id: number | null;
+  exercice_annee: number | null;
+  date_emission: string;
+  lignes: PlanReglementArrieresLigne[];
+  nb_crees: number;
+  total: number;
+  appels_crees: number;
 }

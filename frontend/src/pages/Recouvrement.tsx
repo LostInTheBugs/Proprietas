@@ -534,6 +534,7 @@ function DossierModal({ lotId, onClose, onChanged }: { lotId: number; onClose: (
                       <td className="px-2 py-1.5">{l.exercice ?? "—"}</td>
                       <td className="px-2 py-1.5">
                         {l.libelle} {l.echu && l.restant_du > 0.005 && <span className="text-amber-600">· échu</span>}
+                        {l.lettre && <span className="ml-1"><Badge color="indigo">lettré</Badge></span>}
                       </td>
                       <td className="px-2 py-1.5">{l.echeance ? fmtDate(l.echeance) : "—"}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums">{fmtEUR(l.montant)}</td>

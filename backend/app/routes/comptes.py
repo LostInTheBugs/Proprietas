@@ -369,6 +369,10 @@ def delete_appel(appel_id: int, request: Request, db: Session = Depends(get_db),
         raise HTTPException(422, f"Impossible de supprimer un appel de l'exercice {ex.annee} : l'exercice est {etat}.")
     detail = (f"Exercice {ex.annee if ex else '?'} — « {appel.libelle} », total {_eur(appel.montant_total)} €, "
               f"{len(appel.parts)} part(s)")
+    # Appel d'arriérés supprimé : la ligne du plan de règlement redevient « non appelée ».
+    from app.models.plan_reglement import PlanReglementLigne
+    for ligne_plan in db.query(PlanReglementLigne).filter(PlanReglementLigne.appel_id == appel.id).all():
+        ligne_plan.appel_id = None
     db.delete(appel)
     audit.enregistrer(db, "appel_supprime", user=user, copro_id=copro.id, request=request, detail=detail)
     db.commit()
@@ -381,6 +385,9 @@ def _controler_appel_modifiable(db: Session, appel: AppelFonds, ex: Exercice) ->
     if appel.regularisation_de_id is not None:
         raise HTTPException(422, "Appel de régularisation des charges : il est recalculé depuis l'écran de "
                                  "régularisation, pas modifié ici.")
+    if (appel.nature or "provisions") == "arrieres":
+        raise HTTPException(422, "Appel d'arriérés constatés en AG : ses montants viennent du plan de règlement "
+                                 "et ne se modifient pas ici (le supprimer libère la ligne du plan).")
     if ex.cloture or ex.comptes_approuves_le is not None:
         etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
         raise HTTPException(422, f"Impossible de modifier un appel de l'exercice {ex.annee} : l'exercice est {etat}.")
@@ -476,8 +483,8 @@ def _controler_regeneration(db: Session, ex: Exercice) -> list[AppelFonds]:
               or (a.nature or "provisions") != "provisions" or a.cle_id is not None]
     if autres:
         raise HTTPException(422, "La régénération ne s'applique qu'aux appels de provisions générés depuis le budget : "
-                                 f"{len(autres)} appel(s) de l'exercice ne peuvent pas être recréés (travaux, clé de "
-                                 "répartition, reprise ou régularisation).")
+                                 f"{len(autres)} appel(s) de l'exercice ne peuvent pas être recréés (travaux, arriérés, "
+                                 "clé de répartition, reprise ou régularisation).")
     ids = [a.id for a in appels]
     if ids:
         q = db.query(Mouvement).filter(Mouvement.appel_id.in_(ids))
@@ -577,7 +584,7 @@ def list_mouvements(exercice_id: int, db: Session = Depends(get_db), user: User 
 
 
 TYPES_MOUVEMENT = ("encaissement", "depense")
-CATEGORIES_MOUVEMENT = ("charges", "fonds_travaux", "travaux", "assurance", "energie", "entretien", "autre")
+CATEGORIES_MOUVEMENT = ("charges", "fonds_travaux", "travaux", "assurance", "energie", "entretien", "autre", "avoir")
 
 
 def _controler_mouvement(db: Session, copro, data: MouvementIn, mouvement=None) -> bool:
@@ -598,6 +605,15 @@ def _controler_mouvement(db: Session, copro, data: MouvementIn, mouvement=None) 
                                           .filter(AppelFonds.id == data.appel_id,
                                                   Exercice.copropriete_id == copro.id).first()):
         raise HTTPException(422, "Cet appel de fonds n'appartient pas à la copropriété.")
+    if data.appel_id is not None and data.lot_id is not None:
+        # Un lettrage vers un appel qui ne porte pas de part sur ce lot (ni sur son ensemble) est refusé.
+        lot = db.get(Lot, data.lot_id)
+        ids = [l.id for l in ensembles.membres(db, lot)] if lot is not None else []
+        if not db.query(AppelLot).filter(AppelLot.appel_id == data.appel_id,
+                                         AppelLot.lot_id.in_(ids)).first():
+            raise HTTPException(422, "Cet appel ne concerne pas ce lot (ni son ensemble) : lettrage refusé.")
+    if data.categorie == "avoir" and data.type != "encaissement":
+        raise HTTPException(422, "La catégorie « avoir » est réservée à un encaissement interne.")
     if data.contrat_id is not None and not db.query(Contrat).filter(
             Contrat.id == data.contrat_id, Contrat.copropriete_id == copro.id).first():
         raise HTTPException(422, "Ce contrat n'appartient pas à la copropriété.")
@@ -610,14 +626,15 @@ def _controler_mouvement(db: Session, copro, data: MouvementIn, mouvement=None) 
             raise HTTPException(422, "Une clé de répartition ne s'applique qu'à une dépense commune (pas à un lot, "
                                      "ni à un encaissement ou un remboursement d'avance).")
         cles.controler(db, copro.id, data.cle_id)
-    return avances.controler(db, copro, data, mouvement)
+    return avances.controler(db, copro, data, mouvement) or data.categorie == "avoir"
 
 
 def _resume_mouvement(m) -> str:
     sens = "+" if m.type == "encaissement" else "−"
     montant = f"{D(m.montant or 0):.2f}".replace(".", ",")
     return (f"{m.date:%d/%m/%Y} « {m.libelle} » {m.categorie} {sens}{montant} €"
-            + (f" lot #{m.lot_id}" if m.lot_id else ""))
+            + (f" lot #{m.lot_id}" if m.lot_id else "")
+            + (f" lettré appel #{m.appel_id}" if m.appel_id else ""))
 
 
 @router.post("/exercices/{exercice_id}/mouvements", response_model=MouvementOut)
@@ -839,11 +856,19 @@ def charges_recuperables_pdf(annee: int, personne_id: int, detail: int = 1, db: 
 # ---------- Récapitulatif (dashboard) ----------
 @router.get("/recap", response_model=RecapOut)
 def recap(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Tableau de bord. Le syndic voit toute la copropriété ; un copropriétaire seulement SES lots et
+    ensembles (annexes comprises) et les agrégats collectifs (budget, dépenses, trésorerie, exercices
+    à régulariser). Les totaux des paiements de tous les lots (encaissé de l'exercice, cotisations au
+    fonds de travaux) lui sont masqués : avec peu de copropriétaires, ils permettraient de déduire ce
+    que les autres ont payé."""
     copro = get_or_create_copro(db, user)
+    syndic = user.role == "syndic"
 
     # Régime « petite copropriété » (art. 41-8, voir country_rules.regime_petite_copro) :
     # calculé avant le garde ci-dessous pour rester renseigné même sans exercice.
-    lots = db.query(Lot).filter(Lot.copropriete_id == copro.id).all()
+    tous_lots = db.query(Lot).filter(Lot.copropriete_id == copro.id).all()
+    # Un copropriétaire ne voit que ses lots ; l'annexe porte le propriétaire de son lot principal.
+    lots = tous_lots if syndic else [l for l in tous_lots if l.proprietaire_id == user.id]
     regime = regime_copro(db, copro.id)
     regime_out = dict(regime_petite_copro=regime["petite"], nb_lots_principaux=regime["nb_lots_principaux"],
                       budget_moyen_3_exercices=regime["budget_moyen"])
@@ -852,7 +877,7 @@ def recap(db: Session = Depends(get_db), user: User = Depends(get_current_user))
     if not ex:
         ex = db.query(Exercice).filter(Exercice.copropriete_id == copro.id).order_by(Exercice.annee.desc()).first()
     if not ex:
-        return RecapOut(exercice_id=0, annee=0, nb_lots=len(lots), **regime_out)
+        return RecapOut(exercice_id=0, annee=0, nb_lots=len(tous_lots), **regime_out)
 
     budget = somme(b.montant for b in ex.budget_lines)
     mouvements = db.query(Mouvement).filter(Mouvement.exercice_id == ex.id).all()
@@ -889,19 +914,19 @@ def recap(db: Session = Depends(get_db), user: User = Depends(get_current_user))
     return RecapOut(
         exercice_id=ex.id, annee=ex.annee,
         budget_previsionnel=arrondi(budget),
-        encaisse=arrondi(encaisse), depense=arrondi(depense),
+        encaisse=arrondi(encaisse) if syndic else None, depense=arrondi(depense),
         # Ce qui est réellement entré et sorti de la banque sur l'exercice : sans les avances payées par une
         # personne ni leurs déductions, avec les remboursements (services/avances.py).
         solde_caisse=arrondi(somme(m.montant for m in mouvements if m.type == "encaissement" and not m.hors_banque)
                              - somme(m.montant for m in mouvements
                                      if m.type == "depense" and not m.hors_banque and not m.a_payer)),
-        fonds_travaux_encaisse=arrondi(ft_encaisse),
+        fonds_travaux_encaisse=arrondi(ft_encaisse) if syndic else None,
         **{f"tresorerie_{k}": v for k, v in reprise.tresorerie(db, copro.id).items()},
         appels_en_cours=appels_en_cours,
         lots=lots_out,
         a_regulariser=[{k: v for k, v in a.items() if k not in ("ecarts", "ft")} for a in attente],
         ensembles=ens_out,
-        nb_lots=len(lots),
+        nb_lots=len(tous_lots),
         **regime_out,
     )
 
