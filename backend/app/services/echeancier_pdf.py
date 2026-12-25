@@ -10,8 +10,8 @@ from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, 
 from app.services.echeancier import RAPPEL, date_fr
 from app.services.pdf_base import fmt_eur, page_margins, register_fonts, style, table_style
 
-LARGEURS = (22, 36, 20, 18, 20, 19, 19, 20)   # mm — total 174 mm (A4 utile)
-ENTETES = ("Échéance", "Libellé", "Charges", "Fonds trav.", "Total", "Réglé", "Reste", "Statut")
+LARGEURS = (19, 19, 30, 18, 16, 18, 17, 17, 20)   # mm — total 174 mm (A4 utile)
+ENTETES = ("Émission", "Échéance", "Libellé", "Charges", "Fonds trav.", "Total", "Réglé", "Reste", "Statut")
 
 
 def _eur(v) -> str:
@@ -24,7 +24,8 @@ def _c(**kw):
 
 
 def _ligne(l) -> list:
-    return [Paragraph(date_fr(l["echeance"]), _c()),
+    return [Paragraph(date_fr(l.get("emission")), _c()),
+            Paragraph(date_fr(l["echeance"]), _c()),
             Paragraph(l["libelle"] or "", _c()),
             Paragraph(_eur(l["charges"]), _c(alignment=TA_RIGHT)),
             Paragraph(_eur(l["fonds"]), _c(alignment=TA_RIGHT)),
@@ -41,6 +42,9 @@ def _tableau(lignes, fond=None) -> Table:
     st = table_style()
     st.add("TOPPADDING", (0, 0), (-1, -1), 1.5)
     st.add("BOTTOMPADDING", (0, 0), (-1, -1), 1.5)
+    # Deux colonnes de dates en plus : marges de cellule réduites à 2 pt (une date 8 pt tient dans 19 mm).
+    st.add("LEFTPADDING", (0, 0), (-1, -1), 2)
+    st.add("RIGHTPADDING", (0, 0), (-1, -1), 2)
     if fond:
         st.add("BACKGROUND", (0, 1), (-1, -1), colors.HexColor(fond))
     t.setStyle(st)

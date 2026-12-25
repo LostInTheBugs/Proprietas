@@ -58,6 +58,11 @@ export interface Copro {
   verrouillage_avec_2fa?: boolean;
   // Transparence des comptes (tâche 150) : « prive » (défaut) ou « partage »
   transparence_comptes?: string;
+  // Appels de provisions (tâche 151) : jour d'échéance (1-28), émission en jours avant le début
+  // de période, nombre d'appels par an par défaut (1, 2, 4 ou 12).
+  appel_jour_echeance?: number;
+  appel_delai_emission?: number;
+  appel_nb_defaut?: number;
   notes: string;
 }
 

@@ -528,7 +528,7 @@ export default function Comptes() {
           onSaved={() => { setAppelEdite(null); refresh(); }} />
       )}
       {regenerer && exId && (
-        <RegenererAppelsModal exId={exId} nbInitial={appels.length || 4}
+        <RegenererAppelsModal exId={exId} nbInitial={copro?.appel_nb_defaut ?? (appels.length || 4)}
           onClose={() => setRegenerer(false)}
           onSaved={() => { setRegenerer(false); refresh(); }} />
       )}
@@ -975,6 +975,7 @@ function RegenererAppelsModal({ exId, nbInitial, onClose, onSaved }: {
                 <tr className="border-b border-slate-100 text-left text-slate-500">
                   <th className="pb-1 font-medium">Nouvel appel</th>
                   <th className="pb-1 font-medium">Émission</th>
+                  <th className="pb-1 font-medium">Échéance</th>
                   <th className="pb-1 text-right font-medium">Charges</th>
                   <th className="pb-1 text-right font-medium">Fonds de travaux</th>
                   <th className="pb-1 text-right font-medium">Total à payer</th>
@@ -984,14 +985,15 @@ function RegenererAppelsModal({ exId, nbInitial, onClose, onSaved }: {
                 {apercu.appels.map((a, i) => (
                   <tr key={i} className="border-b border-slate-50 last:border-0">
                     <td className="py-1.5 text-slate-700">{a.libelle}</td>
-                    <td className="py-1.5 text-slate-500">{fmtDate(a.date_emission)}</td>
+                    <td className="py-1.5 text-slate-500 whitespace-nowrap">{fmtDate(a.date_emission)}</td>
+                    <td className="py-1.5 text-slate-500 whitespace-nowrap">{a.date_echeance ? fmtDate(a.date_echeance) : "—"}</td>
                     <td className="py-1.5 text-right tabular-nums">{fmtEUR(a.montant_total)}</td>
                     <td className="py-1.5 text-right tabular-nums text-indigo-600">{fmtEUR(a.fonds_travaux_montant)}</td>
                     <td className="py-1.5 text-right tabular-nums font-medium">{fmtEUR(a.montant_total + a.fonds_travaux_montant)}</td>
                   </tr>
                 ))}
                 <tr className="font-semibold text-slate-800">
-                  <td className="pt-2" colSpan={2}>Total</td>
+                  <td className="pt-2" colSpan={3}>Total</td>
                   <td className="pt-2 text-right tabular-nums">{fmtEUR(apercu.total)}</td>
                   <td className="pt-2 text-right tabular-nums">{fmtEUR(apercu.fonds_travaux_total)}</td>
                   <td className="pt-2 text-right tabular-nums">{fmtEUR(apercu.total + apercu.fonds_travaux_total)}</td>

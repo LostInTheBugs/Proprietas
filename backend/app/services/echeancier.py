@@ -72,6 +72,7 @@ def echeancier(db: Session, copro, exercice, lot, aujourd_hui: date | None = Non
         appel = appels[l["appel_id"]]
         g = groupes.setdefault(appel.id, {
             "appel_id": appel.id, "libelle": appel.libelle or "", "nature": appel.nature or "provisions",
+            "emission": appel.date_emission,
             "echeance": appel.date_echeance or appel.date_emission,
             "charges": D(0), "fonds": D(0), "montant": D(0), "reste": D(0), "echu": False,
         })
@@ -89,7 +90,8 @@ def echeancier(db: Session, copro, exercice, lot, aujourd_hui: date | None = Non
         statut = _statut(g["montant"], g["reste"], g["echu"])
         lignes.append({
             "appel_id": g["appel_id"], "libelle": g["libelle"], "nature": g["nature"],
-            "echeance": g["echeance"], "charges": g["charges"], "fonds": g["fonds"],
+            "emission": g["emission"], "echeance": g["echeance"],
+            "charges": g["charges"], "fonds": g["fonds"],
             "appele": g["montant"], "regle": regle, "reste": g["reste"],
             "statut": statut, "statut_label": STATUTS[statut],
         })
@@ -158,8 +160,13 @@ def texte_email(copro, e: dict) -> tuple[str, str]:
               f"{e['ensemble']['libelle']} — {copro.nom}.", ""]
     prochaine = e.get("prochaine")
     if prochaine:
-        lignes.append(f"Montant du mois — appel du {date_fr(prochaine['echeance'])} : "
+        lignes.append(f"Montant du mois — appel émis le {date_fr(prochaine.get('emission'))}, "
+                      f"échéance du {date_fr(prochaine['echeance'])} : "
                       f"{fmt_eur(prochaine['appele'])} (reste dû sur cet appel : {fmt_eur(prochaine['reste'])})")
+        lignes.append("Échéancier des appels de l'exercice (émission → échéance) :")
+        for l in e["lignes"]:
+            lignes.append(f"  {date_fr(l.get('emission'))} → {date_fr(l['echeance'])} : "
+                          f"{l['libelle']} — {fmt_eur(l['appele'])}")
     lignes += [f"Total appelé pour {annee} : {fmt_eur(tot['appele'])}",
                f"Déjà réglé : {fmt_eur(tot['regle'])}",
                f"Reste à payer : {fmt_eur(tot['reste'])}",

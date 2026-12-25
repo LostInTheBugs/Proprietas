@@ -193,6 +193,23 @@ export default function Settings() {
     }
   }
 
+  async function saveAppels() {
+    if (!copro) return;
+    setSaved(false);
+    setError("");
+    try {
+      const updated = await api.put<Copro>("/copro", {
+        appel_jour_echeance: copro.appel_jour_echeance ?? 5,
+        appel_delai_emission: copro.appel_delai_emission ?? 30,
+        appel_nb_defaut: copro.appel_nb_defaut ?? 4,
+      });
+      setCopro(updated);
+      setSaved(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+    }
+  }
+
   async function saveRelanceAuto() {
     if (!copro) return;
     setSaved(false);
@@ -480,6 +497,35 @@ export default function Settings() {
             Chaque changement est inscrit au journal d'audit (qui, quand, ancienne et nouvelle valeur).
           </p>
           <Button onClick={saveTransparence}>Enregistrer</Button>
+        </div>
+      </Card>)}
+
+      {isSyndic && (<Card title="Appels de fonds">
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <Input label="Jour d'échéance du mois (1 à 28)" type="number" min={1} max={28}
+              value={copro.appel_jour_echeance ?? 5}
+              onChange={(e) => setCopro({ ...copro, appel_jour_echeance: Number(e.target.value) })} />
+            <Input label="Émission : jours avant le début de période" type="number" min={0} max={365}
+              value={copro.appel_delai_emission ?? 30}
+              onChange={(e) => setCopro({ ...copro, appel_delai_emission: Number(e.target.value) })} />
+          </div>
+          <Select label="Nombre d'appels par an par défaut"
+            value={String(copro.appel_nb_defaut ?? 4)}
+            onChange={(e) => setCopro({ ...copro, appel_nb_defaut: Number(e.target.value) })}>
+            <option value="1">1 appel par an</option>
+            <option value="2">2 appels par an (semestriel)</option>
+            <option value="4">4 appels par an (trimestriel)</option>
+            <option value="12">12 appels par an (mensuel)</option>
+          </Select>
+          <p className="text-xs leading-relaxed text-slate-500">
+            Une mensualité paie les charges DU mois : l'appel est émis avant le début de la période
+            (par défaut 30 jours avant — l'appel de janvier 2027 est donc émis début décembre 2026) et
+            payable le jour d'échéance réglé du mois de la période (par défaut le 5). Le nombre d'appels
+            pré-remplit la régénération des appels et sert de valeur par défaut à la génération ; les
+            appels déjà générés gardent leurs dates.
+          </p>
+          <Button onClick={saveAppels}>Enregistrer</Button>
         </div>
       </Card>)}
 
