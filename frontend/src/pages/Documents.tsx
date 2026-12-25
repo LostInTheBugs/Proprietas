@@ -244,7 +244,7 @@ export default function Documents() {
           </form>
           {!dossierCourant && (
             <p className="mt-2 text-xs text-slate-500">
-              Sans dossier sélectionné, le document est rangé dans le dossier par défaut de sa catégorie (PV → Assemblées, facture → Devis et factures…).
+              Sans dossier sélectionné, le document est rangé dans le dossier par défaut de sa catégorie (PV → Assemblées, facture → Factures, devis → Devis…).
             </p>
           )}
         </Card>
