@@ -250,6 +250,12 @@ class CoproOut(BaseModel):
     relance_heure: str = "09:00"
     relance_minimum: float = 0.0
     taux_legal_retard: float = 0.0  # intérêts de retard de recouvrement (%)
+    transparence_comptes: str = "prive"   # "prive" (défaut) | "partage" (tâche 150)
+
+    @field_validator("transparence_comptes", mode="before")
+    @classmethod
+    def _transparence_jamais_none(cls, v):
+        return v or "prive"
 
     @field_validator("taux_legal_retard", mode="before")
     @classmethod
@@ -315,6 +321,7 @@ class CoproUpdate(BaseModel):
     verrouillage_minutes: Optional[int] = Field(None, ge=1, le=1440)
     verrouillage_seuil_definitif: Optional[int] = Field(None, ge=0, le=1000)   # 0 : jamais
     verrouillage_avec_2fa: Optional[bool] = None
+    transparence_comptes: Optional[str] = None
     notes: Optional[str] = None
     # Serveur Jitsi des réunions en ligne : https://…, ou vide (serveur de l'instance).
     jitsi_url: Optional[str] = None
@@ -553,6 +560,7 @@ class AppelOut(BaseModel):
     paye: bool = False
     nb_mouvements: int = 0
     parts: List[AppelLotOut] = []
+    avertissement: Optional[str] = None   # appel manuel au libellé « budget » : ne remplace pas le budget
 
 
 # ---------- Régularisation des charges (décret n° 67-223, art. 6-2, 3°) ----------

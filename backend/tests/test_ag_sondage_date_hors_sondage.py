@@ -17,7 +17,7 @@ from app.core.security import create_access_token
 from app.models.ag import AgSondage
 from app.models.audit import AuditLog
 from tests.conftest import auth
-from tests.test_ag_sondage_dates import _creer, _immeuble, _repondre, _sondage, envois  # noqa: F401 (fixture)
+from tests.test_ag_sondage_dates import JOUR, JOUR_PLUS_2, _creer, _immeuble, _repondre, _sondage, envois  # noqa: F401 (fixture)
 
 
 def _autre(client, token, ag_id, proposition_id, debut):
@@ -42,20 +42,20 @@ def test_autre_debut_dans_la_plage_sans_aucune_reponse(client, db, copro_a, synd
     ag = _creer(client, token_a)                       # plage 16:00–19:00, durée estimée 60 min
     pid = _sondage(client, token_a, ag["id"])["propositions"][0]["id"]
     assert client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                       json={"proposition_id": pid, "debut": "2027-01-12T17:30:00"},
+                       json={"proposition_id": pid, "debut": f"{JOUR}T17:30:00"},
                        headers=auth(token_a)).status_code == 422
 
-    r = _autre(client, token_a, ag["id"], pid, "2027-01-12T17:30:00")
+    r = _autre(client, token_a, ag["id"], pid, f"{JOUR}T17:30:00")
     assert r.status_code == 200, r.text
     out = r.json()
-    assert (out["date"], out["heure"]) == ("2027-01-12", "17:30")
+    assert (out["date"], out["heure"]) == (JOUR, "17:30")
     assert out["statut"] == "projet"                   # le syndic convoque ensuite
     assert out["sondage"]["statut"] == "clos"
-    assert out["sondage"]["debut_retenu"].startswith("2027-01-12T17:30")
+    assert out["sondage"]["debut_retenu"].startswith(f"{JOUR}T17:30")
     assert out["sondage"]["hors_sondage"] is False
     db.expire_all()
     row = db.query(AgSondage).filter(AgSondage.ag_id == ag["id"]).one()
-    assert row.debut_retenu == datetime(2027, 1, 12, 17, 30)
+    assert row.debut_retenu == datetime.fromisoformat(f"{JOUR}T17:30:00")
     assert row.hors_sondage is False and row.valide_le is not None
     assert db.query(AuditLog).filter(AuditLog.action == "ag_sondage_debut_libre_retenu").count() == 1
 
@@ -70,7 +70,7 @@ def test_autre_debut_qui_depasse_la_plage_422(client, db, copro_a, syndic_a, tok
     ag = _creer(client, token_a)
     pid = _sondage(client, token_a, ag["id"])["propositions"][0]["id"]
     # 18:30 + 60 min = 19:30, au-delà de 19:00 ; 15:59 précède la plage.
-    for debut in ("2027-01-12T18:30:00", "2027-01-12T15:59:00"):
+    for debut in (f"{JOUR}T18:30:00", f"{JOUR}T15:59:00"):
         r = _autre(client, token_a, ag["id"], pid, debut)
         assert r.status_code == 422, r.text
         assert "tenir dans la plage" in r.json()["detail"]
@@ -86,9 +86,9 @@ def test_autre_debut_apres_la_date_limite_et_avec_une_reponse(client, db, copro_
     assert _repondre(client, t_marie, ag["id"], {pid: [("17:30", "19:00")]}).status_code == 200
     _expirer(db, ag["id"])
     # 17:45 n'est ni le début de la plage ni celui d'un intervalle : c'est justement le cas de Fred.
-    r = _autre(client, token_a, ag["id"], pid, "2027-01-12T17:45:00")
+    r = _autre(client, token_a, ag["id"], pid, f"{JOUR}T17:45:00")
     assert r.status_code == 200, r.text
-    assert (r.json()["date"], r.json()["heure"]) == ("2027-01-12", "17:45")
+    assert (r.json()["date"], r.json()["heure"]) == (JOUR, "17:45")
 
 
 def test_date_hors_sondage_acceptee_et_sondage_clos(client, db, copro_a, syndic_a, token_a, envois):
@@ -130,7 +130,7 @@ def test_coproprietaire_403(client, db, copro_a, syndic_a, token_a):
     ag = _creer(client, token_a)
     pid = _sondage(client, token_a, ag["id"])["propositions"][0]["id"]
     t_marie = create_access_token(marie.id, copro_a.id)
-    assert _autre(client, t_marie, ag["id"], pid, "2027-01-12T17:30:00").status_code == 403
+    assert _autre(client, t_marie, ag["id"], pid, f"{JOUR}T17:30:00").status_code == 403
     assert _hors(client, t_marie, ag["id"], "2027-03-05T18:45:00").status_code == 403
     assert _sondage(client, token_a, ag["id"])["statut"] == "ouvert"
 
@@ -140,9 +140,9 @@ def test_sondage_clos_409(client, db, copro_a, syndic_a, token_a):
     ag = _creer(client, token_a)
     pid = _sondage(client, token_a, ag["id"])["propositions"][0]["id"]
     assert client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                       json={"proposition_id": pid, "debut": "2027-01-12T16:00:00"},
+                       json={"proposition_id": pid, "debut": f"{JOUR}T16:00:00"},
                        headers=auth(token_a)).status_code == 200
-    r = _autre(client, token_a, ag["id"], pid, "2027-01-12T17:30:00")
+    r = _autre(client, token_a, ag["id"], pid, f"{JOUR}T17:30:00")
     assert r.status_code == 409 and "déjà clos" in r.json()["detail"]
     r = _hors(client, token_a, ag["id"], "2027-03-05T18:45:00")
     assert r.status_code == 409 and "déjà clos" in r.json()["detail"]
@@ -152,5 +152,5 @@ def test_heure_a_la_seconde_422(client, db, copro_a, syndic_a, token_a):
     _immeuble(db, copro_a, syndic_a)
     ag = _creer(client, token_a)
     pid = _sondage(client, token_a, ag["id"])["propositions"][0]["id"]
-    r = _autre(client, token_a, ag["id"], pid, "2027-01-12T17:30:30")
+    r = _autre(client, token_a, ag["id"], pid, f"{JOUR}T17:30:30")
     assert r.status_code == 422 and "à la minute" in r.json()["detail"]

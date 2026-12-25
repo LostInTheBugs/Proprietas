@@ -56,6 +56,8 @@ export interface Copro {
   verrouillage_minutes?: number;
   verrouillage_seuil_definitif?: number; // 0 : jamais
   verrouillage_avec_2fa?: boolean;
+  // Transparence des comptes (tâche 150) : « prive » (défaut) ou « partage »
+  transparence_comptes?: string;
   notes: string;
 }
 
@@ -178,7 +180,56 @@ export interface Appel {
   nature?: "provisions" | "travaux" | "arrieres";   // travaux : hors budget, hors régularisation ; arrieres : constatés en AG
   paye?: boolean;               // au moins un encaissement est imputé sur cet appel
   nb_mouvements?: number;       // mouvements rattachés (tous types)
+  // Appel manuel au libellé « budget » : ne compte pas comme budget de l'exercice
+  avertissement?: string | null;
   parts: AppelLot[];
+}
+
+// Échéancier par copropriétaire (tâche 150)
+export interface EcheancierDestinataire {
+  lot_id: number; ensemble: string; nom: string; email: string; adresse: string;
+  voie_postale: boolean; appele: number; reste: number; arrieres: number;
+}
+
+export interface EcheancierLigne {
+  appel_id: number; libelle: string; nature: string; echeance: string;
+  charges: number; fonds: number; appele: number; regle: number; reste: number;
+  statut: string; statut_label: string;
+}
+
+export interface EcheancierApercu {
+  sujet: string; corps: string; nom_pdf: string;
+  echeancier: {
+    exercice: number; lignes: EcheancierLigne[]; provisions: EcheancierLigne[];
+    arrieres: EcheancierLigne[]; travaux: EcheancierLigne[];
+    avoirs: { date: string; libelle: string; montant: number }[];
+    total_avoirs: number; reste_arrieres: number;
+    totaux: { appele: number; regle: number; reste: number };
+  };
+}
+
+export interface EcheancierResultat {
+  nb_envoyes: number; nb_erreurs: number;
+  erreurs: { destinataire: string; message: string }[];
+  postaux: { nom: string; lot_id: number; motif: string }[];
+  sans_email: { nom: string; motif: string }[];
+  pdf_groupe: string;
+}
+
+export interface EcheancierEnvoi {
+  id: number; date: string; nom: string; destinataire: string; voie: string; statut: string;
+  message: string; exercice: number; avec_situation: boolean;
+}
+
+export interface SituationLigne {
+  nom: string; lots: string[]; appele: number; regle: number; reste: number; arrieres: number;
+  statut: string; statut_label: string;
+}
+
+export interface SituationGenerale {
+  exercice: number; exercice_id: number; mode: string;
+  lignes: SituationLigne[];
+  totaux: { appele: number; regle: number; reste: number; arrieres: number };
 }
 
 export interface Mouvement {

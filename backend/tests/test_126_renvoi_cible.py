@@ -8,7 +8,7 @@ from app.core.security import create_access_token
 from app.models.audit import AuditLog
 from app.models.lot import Lot
 from tests.conftest import _make_membre, auth
-from tests.test_ag_sondage_dates import _creer, _immeuble, _sondage, envois  # noqa: F401 (fixture)
+from tests.test_ag_sondage_dates import JOUR, JOUR_PLUS_2, _creer, _immeuble, _sondage, envois  # noqa: F401 (fixture)
 
 
 def _ag_date(client, token):
@@ -16,7 +16,7 @@ def _ag_date(client, token):
     ag = _creer(client, token)
     pid = _sondage(client, token, ag["id"])["propositions"][0]["id"]
     r = client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                    json={"proposition_id": pid, "debut": "2027-01-12T16:00:00"}, headers=auth(token))
+                    json={"proposition_id": pid, "debut": f"{JOUR}T16:00:00"}, headers=auth(token))
     assert r.status_code == 200, r.text
     return ag
 

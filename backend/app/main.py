@@ -17,7 +17,7 @@ from app.core.version import VERSION
 from app.core.database import SessionLocal
 from app.core.httpinfo import est_externe, requete_https
 from app.models.instance import InstanceState
-from app.routes import auth, copro, lots, plans_reglement, comptes, ag, documents, dossiers, carnet, export, email, relances, travaux, consolide, contacts, contrats, securite, instance, recouvrement, updates, notifications, reprise, paiements, sauvegarde, espace_stockage, drive, connexions, cles, releves, mutations, messages, mandats, vote_en_ligne, metrics
+from app.routes import auth, copro, lots, plans_reglement, comptes, ag, documents, dossiers, carnet, export, email, relances, travaux, consolide, contacts, contrats, securite, instance, recouvrement, updates, notifications, reprise, paiements, sauvegarde, espace_stockage, drive, connexions, cles, releves, mutations, messages, mandats, vote_en_ligne, metrics, echeanciers
 
 settings = get_settings()
 
@@ -122,7 +122,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth, copro, lots, plans_reglement, comptes, ag, documents, dossiers, carnet, export, email, relances, travaux, consolide, contacts, contrats, securite, instance, recouvrement, updates, notifications, reprise, paiements, sauvegarde, espace_stockage, drive, connexions, cles, releves, mutations, messages, mandats, vote_en_ligne, metrics):
+for r in (auth, copro, lots, plans_reglement, comptes, ag, documents, dossiers, carnet, export, email, relances, travaux, consolide, contacts, contrats, securite, instance, recouvrement, updates, notifications, reprise, paiements, sauvegarde, espace_stockage, drive, connexions, cles, releves, mutations, messages, mandats, vote_en_ligne, metrics, echeanciers):
     app.include_router(r.router)
 app.include_router(securite.router_audit)
 

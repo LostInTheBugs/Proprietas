@@ -71,6 +71,9 @@ class Copropriete(Base):
     # Taux de l'intérêt légal (%) pour les intérêts de retard de recouvrement —
     # arrêté semestriel, saisi par le syndic (jamais deviné par l'app).
     taux_legal_retard = Column(Numeric(7, 4), default=0.0)
+    # Transparence des comptes (tâche 150) : « prive » (défaut : chacun ne voit que ses propres
+    # comptes) ou « partage » (un tableau « Situation de tous les copropriétaires », montants seuls).
+    transparence_comptes = Column(String, nullable=False, default="prive", server_default="prive")
     notes = Column(String, default="")
 
     users = relationship("User", back_populates="copropriete")

@@ -3,7 +3,8 @@ import { useSearchParams } from "react-router";
 import { api, uploadDocument } from "../api";
 import { useUser } from "../auth";
 import type { Exercice, BudgetLine, Appel, AppelLettrage, Mouvement, Recap, Lot, Regularisation, Repartition,
-  Contrat, Document as DocumentFichier, User } from "../types";
+  Contrat, Document as DocumentFichier, User, Copro, EcheancierApercu, EcheancierDestinataire, EcheancierEnvoi,
+  EcheancierResultat, SituationGenerale } from "../types";
 import { fmtEUR, fmtDate } from "../types";
 import { Button, Card, Input, Modal, Select, Badge, Empty } from "../components/ui";
 import { TableMouvements } from "../components/TableMouvements";
@@ -26,7 +27,9 @@ export default function Comptes() {
   const [comptes, setComptes] = useState<User[]>([]);     // « Payée par » (avances)
   const [cles] = useCles();                                // clés de répartition (charges spéciales)
   const nomCle = (id?: number | null) => cles.find((c) => c.id === id)?.nom;
-  const [modal, setModal] = useState<null | "exercice" | "budget" | "appel" | "mouvement" | "paiement">(null);
+  const [modal, setModal] = useState<null | "exercice" | "budget" | "appel" | "mouvement" | "paiement" | "echeanciers">(null);
+  const [copro, setCopro] = useState<Copro | null>(null);
+  const [situation, setSituation] = useState<SituationGenerale | null>(null);
   const [mouvementEdite, setMouvementEdite] = useState<Mouvement | null>(null);
   const [budgetEdite, setBudgetEdite] = useState<BudgetLine | null>(null);
   const [appelEdite, setAppelEdite] = useState<Appel | null>(null);
@@ -45,6 +48,19 @@ export default function Comptes() {
       }
     }).catch(() => {});
   }, [params]);
+
+  useEffect(() => {
+    api.get<Copro>("/copro").then(setCopro).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!exId || copro?.transparence_comptes !== "partage") {
+      setSituation(null);
+      return;
+    }
+    api.get<SituationGenerale>(`/situation-generale?exercice_id=${exId}`)
+      .then(setSituation).catch(() => setSituation(null));
+  }, [exId, copro?.transparence_comptes]);
 
   useEffect(() => {
     if (!exId) return;
@@ -128,6 +144,15 @@ export default function Comptes() {
               >
                 📑 Annexes comptables (PDF)
               </a>
+              {lots.length > 0 && (
+                <a
+                  href={`/api/echeanciers/mon-pdf?exercice_id=${exId}`}
+                  className="rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200"
+                  title="Votre échéancier des appels de fonds de l'exercice en PDF (vos lots seulement)"
+                >
+                  📅 Mon échéancier (PDF)
+                </a>
+              )}
               {isSyndic && (
                 <a
                   href={`/api/export/compte-gestion?exercice_id=${exId}`}
@@ -141,6 +166,9 @@ export default function Comptes() {
           )}
           {isSyndic && (
             <>
+              <Button variant="secondary" onClick={() => setModal("echeanciers")} disabled={!exId}>
+                ✉️ Envoyer les échéanciers
+              </Button>
               <Button onClick={() => setModal("exercice")}>+ Exercice</Button>
               <Button onClick={() => setModal("budget")} disabled={!exId}>+ Ligne budget</Button>
               <Button onClick={() => setModal("appel")} disabled={!exId}>+ Appel de fonds</Button>
@@ -345,6 +373,52 @@ export default function Comptes() {
             </Card>
           </div>
 
+          {situation && (
+            <Card title={`Situation de tous les copropriétaires — ${situation.exercice}`}>
+              <p className="mb-3 text-xs leading-relaxed text-slate-500">
+                Montants de l'exercice : appelé, réglé, reste à payer et arriérés. Aucune coordonnée (e-mail, téléphone,
+                adresse) n'est affichée. Réglage : Réglages → Transparence des comptes (Partagé).
+              </p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm" data-situation-generale>
+                  <thead>
+                    <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+                      <th className="pb-2 font-medium">Copropriétaire</th>
+                      <th className="pb-2 font-medium">Lots</th>
+                      <th className="pb-2 text-right font-medium">Appelé</th>
+                      <th className="pb-2 text-right font-medium">Réglé</th>
+                      <th className="pb-2 text-right font-medium">Reste</th>
+                      <th className="pb-2 text-right font-medium">Arriérés</th>
+                      <th className="pb-2 font-medium">Statut</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {situation.lignes.map((l) => (
+                      <tr key={l.nom + l.lots.join(",")} className="border-b border-slate-100">
+                        <td className="py-1.5">{l.nom}</td>
+                        <td className="py-1.5">{l.lots.join(", ")}</td>
+                        <td className="py-1.5 text-right tabular-nums">{fmtEUR(l.appele)}</td>
+                        <td className="py-1.5 text-right tabular-nums">{fmtEUR(l.regle)}</td>
+                        <td className="py-1.5 text-right tabular-nums">{fmtEUR(l.reste)}</td>
+                        <td className="py-1.5 text-right tabular-nums">{fmtEUR(l.arrieres)}</td>
+                        <td className="py-1.5">{l.statut_label}</td>
+                      </tr>
+                    ))}
+                    <tr className="font-semibold">
+                      <td className="py-1.5">Total</td>
+                      <td />
+                      <td className="py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.appele)}</td>
+                      <td className="py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.regle)}</td>
+                      <td className="py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.reste)}</td>
+                      <td className="py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.arrieres)}</td>
+                      <td />
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
+
           {isSyndic && exId && (
             <AvancesCard exId={exId} cle={mouvements} onChanged={refresh} onError={setError} />
           )}
@@ -392,6 +466,11 @@ export default function Comptes() {
       {modal === "mouvement" && exId && (
         <MouvementModal exId={exId} exercices={exercices} lots={lots} contrats={contrats} documents={documents}
           comptes={comptes} cles={cles} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} onError={setError} />
+      )}
+      {modal === "echeanciers" && exId && (
+        <EcheanciersModal exId={exId} annee={exSelectionne?.annee ?? 0}
+          partage={copro?.transparence_comptes === "partage"}
+          onClose={() => setModal(null)} onError={setError} />
       )}
       {modal === "paiement" && (
         <PaiementModal lots={lots} onClose={() => setModal(null)}
@@ -698,6 +777,12 @@ function AppelModal({ exId, lots, cles, onClose, onSaved, onError }: { exId: num
         </Select>
         <Input label="Libellé" value={libelle} onChange={(e) => setLibelle(e.target.value)}
           placeholder={travaux ? "Travaux VMC" : "Appel 1er trimestre 2026"} />
+        {/budget/i.test(libelle) && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800" data-avertissement-budget>
+            Ce libellé mentionne « budget » : un appel de fonds saisi à la main ne compte pas comme budget de l'exercice.
+            Les appels de provisions se génèrent depuis les lignes de budget (bouton « + Ligne budget »).
+          </p>
+        )}
         <Input label="Montant total (€)" type="number" step="0.01" value={montant} onChange={(e) => setMontant(e.target.value)} />
         <div className="grid grid-cols-2 gap-3">
           <Input label="Date d'émission" type="date" value={dateEmission} onChange={(e) => setDateEmission(e.target.value)} />
@@ -1300,4 +1385,203 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
 interface Reclassement {
   simulation: boolean;
   mouvements: { id: number; date: string; libelle: string; type: string; montant: number; vers: number }[];
+}
+
+
+function EcheanciersModal({ exId, annee, partage, onClose, onError }: {
+  exId: number; annee: number; partage: boolean; onClose: () => void; onError: (e: string) => void;
+}) {
+  const [destinataires, setDestinataires] = useState<EcheancierDestinataire[]>([]);
+  const [choisis, setChoisis] = useState<Set<number>>(new Set());
+  const [apercu, setApercu] = useState<EcheancierApercu | null>(null);
+  const [apercuLot, setApercuLot] = useState<number | null>(null);
+  const [joindre, setJoindre] = useState(false);
+  const [historique, setHistorique] = useState<EcheancierEnvoi[]>([]);
+  const [resultat, setResultat] = useState<EcheancierResultat | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    api.get<EcheancierDestinataire[]>(`/echeanciers/destinataires?exercice_id=${exId}`)
+      .then((liste) => {
+        setDestinataires(liste);
+        setChoisis(new Set(liste.map((d) => d.lot_id)));
+        if (liste.length > 0) setApercuLot(liste[0].lot_id);
+      }).catch((e) => setErr(e instanceof Error ? e.message : "Erreur"));
+    api.get<EcheancierEnvoi[]>(`/echeanciers/historique?exercice_id=${exId}`).then(setHistorique).catch(() => {});
+  }, [exId]);
+
+  useEffect(() => {
+    if (apercuLot == null) return;
+    api.get<EcheancierApercu>(`/echeanciers/apercu?exercice_id=${exId}&lot_id=${apercuLot}`)
+      .then(setApercu).catch(() => setApercu(null));
+  }, [exId, apercuLot]);
+
+  function basculer(lotId: number) {
+    setChoisis((s) => {
+      const n = new Set(s);
+      if (n.has(lotId)) n.delete(lotId); else n.add(lotId);
+      return n;
+    });
+  }
+
+  async function envoyer() {
+    setBusy(true); setErr(""); setResultat(null);
+    try {
+      const r = await api.post<EcheancierResultat>("/echeanciers/envoyer",
+        { exercice_id: exId, lot_ids: [...choisis], joindre_situation: partage && joindre });
+      setResultat(r);
+      setHistorique(await api.get<EcheancierEnvoi[]>(`/echeanciers/historique?exercice_id=${exId}`));
+    } catch (e) {
+      const m = e instanceof Error ? e.message : "Erreur";
+      setErr(m); onError(m);
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <Modal open title={`Envoyer les échéanciers ${annee}`} onClose={onClose}>
+      <div className="space-y-4" data-modale="echeanciers">
+        {err && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{err}</p>}
+        <div>
+          <p className="mb-2 text-sm font-medium text-slate-700">Destinataires</p>
+          {destinataires.length === 0 && <p className="text-sm text-slate-500">Aucun ensemble dans cette copropriété.</p>}
+          <ul className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2">
+            {destinataires.map((d) => (
+              <li key={d.lot_id} className="flex items-center justify-between gap-2 text-sm">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" data-destinataire={d.lot_id} checked={choisis.has(d.lot_id)}
+                    onChange={() => basculer(d.lot_id)} />
+                  <span>{d.nom} <span className="text-slate-500">({d.ensemble})</span></span>
+                </label>
+                <span className="flex items-center gap-2 text-xs text-slate-500">
+                  {d.voie_postale
+                    ? <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">Voie postale</span>
+                    : <span>{d.email}</span>}
+                  <button type="button" className="text-indigo-600 hover:underline" onClick={() => setApercuLot(d.lot_id)}>
+                    Aperçu
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs text-slate-500">
+            Les copropriétaires en voie postale ne reçoivent pas d'e-mail : leur page figure dans le PDF groupé à imprimer.
+          </p>
+        </div>
+        {partage && (
+          <label className="flex items-start gap-2 text-sm text-slate-700">
+            <input type="checkbox" data-joindre-situation checked={joindre}
+              onChange={(e) => setJoindre(e.target.checked)} />
+            Joindre le tableau de situation de tous les copropriétaires (montants seuls)
+          </label>
+        )}
+        {apercu && (
+          <div className="rounded-lg border border-slate-200 p-3">
+            <p className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500">Aperçu de l'e-mail</p>
+            <p className="text-sm font-semibold text-slate-800" data-apercu-sujet>{apercu.sujet}</p>
+            <pre className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap text-xs text-slate-700" data-apercu-corps>{apercu.corps}</pre>
+            <p className="mt-2 text-xs text-slate-500">Pièce jointe : <span data-apercu-pdf>{apercu.nom_pdf}</span></p>
+            {/* Aperçu du contenu du PDF (les en-têtes X-Frame-Options: DENY / frame-ancestors
+                interdisent d'afficher le PDF dans une iframe) ; lien pour ouvrir le vrai fichier. */}
+            <div className="mt-2 max-h-56 overflow-auto rounded border border-slate-200" data-apercu-pdf-rendu>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-left text-slate-600">
+                    <th className="px-2 py-1 font-medium">Échéance</th>
+                    <th className="px-2 py-1 font-medium">Libellé</th>
+                    <th className="px-2 py-1 text-right font-medium">Charges</th>
+                    <th className="px-2 py-1 text-right font-medium">Fonds trav.</th>
+                    <th className="px-2 py-1 text-right font-medium">Total</th>
+                    <th className="px-2 py-1 text-right font-medium">Réglé</th>
+                    <th className="px-2 py-1 text-right font-medium">Reste</th>
+                    <th className="px-2 py-1 font-medium">Statut</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {apercu.echeancier.lignes.map((l) => (
+                    <tr key={l.appel_id}
+                      className={`border-b border-slate-100 ${l.nature === "arrieres" ? "bg-amber-100 font-medium" : ""}`}>
+                      <td className="px-2 py-1">{fmtDate(l.echeance)}</td>
+                      <td className="px-2 py-1">{l.libelle}</td>
+                      <td className="px-2 py-1 text-right tabular-nums">{fmtEUR(l.charges)}</td>
+                      <td className="px-2 py-1 text-right tabular-nums">{fmtEUR(l.fonds)}</td>
+                      <td className="px-2 py-1 text-right tabular-nums">{fmtEUR(l.appele)}</td>
+                      <td className="px-2 py-1 text-right tabular-nums">{fmtEUR(l.regle)}</td>
+                      <td className="px-2 py-1 text-right tabular-nums">{fmtEUR(l.reste)}</td>
+                      <td className="px-2 py-1">{l.statut_label}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-2 py-1 text-xs">
+                <span>
+                  Total appelé {fmtEUR(apercu.echeancier.totaux.appele)} · réglé {fmtEUR(apercu.echeancier.totaux.regle)}
+                  {" · "}reste {fmtEUR(apercu.echeancier.totaux.reste)}
+                  {apercu.echeancier.total_avoirs > 0 && ` · avoirs ${fmtEUR(apercu.echeancier.total_avoirs)}`}
+                </span>
+                <a className="font-medium text-indigo-600 hover:underline" target="_blank" rel="noreferrer"
+                   href={`/api/echeanciers/pdf?exercice_id=${exId}&lot_id=${apercuLot ?? 0}`}>
+                  Ouvrir le PDF
+                </a>
+              </div>
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <a className="text-xs font-medium text-indigo-600 hover:underline"
+             href={`/api/echeanciers/pdf-groupe?exercice_id=${exId}`} target="_blank" rel="noreferrer">
+            PDF groupé (une page par ensemble, voie postale)
+          </a>
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={onClose}>Fermer</Button>
+            <Button onClick={envoyer} disabled={busy || choisis.size === 0}>
+              {busy ? "Envoi…" : `Envoyer à ${choisis.size} copropriétaire(s)`}
+            </Button>
+          </div>
+        </div>
+        {resultat && (
+          <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800" data-resultat-envoi>
+            {resultat.nb_envoyes} envoyé(s), {resultat.nb_erreurs} erreur(s)
+            {resultat.postaux.length > 0 && ` — ${resultat.postaux.length} en voie postale : ${resultat.postaux.map((p) => p.nom).join(", ")}`}
+            {resultat.sans_email.length > 0 && ` — sans adresse : ${resultat.sans_email.map((p) => p.nom).join(", ")}`}
+            {resultat.nb_erreurs > 0 && (
+              <ul className="mt-1 list-disc pl-4 text-xs">
+                {resultat.erreurs.map((e) => <li key={e.destinataire}>{e.destinataire} : {e.message}</li>)}
+              </ul>
+            )}
+            <a className="ml-2 underline" href={resultat.pdf_groupe} target="_blank" rel="noreferrer">PDF groupé</a>
+          </div>
+        )}
+        <div>
+          <p className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500">Historique des envois</p>
+          {historique.length === 0 ? (
+            <p className="text-xs text-slate-500">Aucun envoi pour cet exercice.</p>
+          ) : (
+            <div className="max-h-40 overflow-y-auto">
+              <table className="w-full text-xs" data-historique-envois>
+                <thead>
+                  <tr className="border-b border-slate-200 text-left text-slate-500">
+                    <th className="py-1 font-medium">Date</th>
+                    <th className="py-1 font-medium">Destinataire</th>
+                    <th className="py-1 font-medium">Voie</th>
+                    <th className="py-1 font-medium">Statut</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {historique.map((h) => (
+                    <tr key={h.id} className="border-b border-slate-100">
+                      <td className="py-1">{fmtDate(h.date)}</td>
+                      <td className="py-1">{h.nom}{h.destinataire ? ` <${h.destinataire}>` : ""}</td>
+                      <td className="py-1">{h.voie}</td>
+                      <td className="py-1">{h.statut}{h.message ? ` — ${h.message}` : ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
 }

@@ -285,12 +285,19 @@ def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db),
         if mc or mf:
             db.add(AppelLot(appel_id=appel.id, lot_id=lot.id, montant_charges=mc, montant_fonds_travaux=mf))
     appel.fonds_travaux_montant = somme(fonds.values())
+    # Avertissement non bloquant : un appel saisi à la main n'est pas le budget de l'exercice.
+    avertissement = None
+    if "budget" in (data.libelle or "").lower():
+        avertissement = ("Ce libellé mentionne « budget » : un appel de fonds saisi à la main ne compte pas "
+                         "comme budget de l'exercice. Les appels de provisions se génèrent depuis les lignes "
+                         "de budget (bouton « + Ligne budget »).")
     db.commit()
     db.refresh(appel)
-    return _appel_out(db, appel)
+    return _appel_out(db, appel, avertissement=avertissement)
 
 
-def _appel_out(db: Session, a: AppelFonds, lots_visibles: set[int] | None = None) -> AppelOut:
+def _appel_out(db: Session, a: AppelFonds, lots_visibles: set[int] | None = None,
+               avertissement: str | None = None) -> AppelOut:
     """Un appel ; pour un copropriétaire (lots_visibles), seules ses parts sortent et les totaux sont masqués."""
     parts = []
     for p in a.parts:
@@ -329,7 +336,7 @@ def _appel_out(db: Session, a: AppelFonds, lots_visibles: set[int] | None = None
         inclut_fonds_travaux=a.inclut_fonds_travaux,
         fonds_travaux_montant=None if lots_visibles is not None else a.fonds_travaux_montant,
         cle_id=a.cle_id, nature=a.nature or "provisions",
-        paye=paye > 0, nb_mouvements=nb_mouvements, parts=parts,
+        paye=paye > 0, nb_mouvements=nb_mouvements, parts=parts, avertissement=avertissement,
     )
 
 

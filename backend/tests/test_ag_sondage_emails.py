@@ -6,7 +6,7 @@
 - rappel automatique au syndic après la date limite, une seule fois, avec le meilleur début calculé ;
 - journal d'audit pour chaque envoi ; migration de suivi (upgrade/downgrade/upgrade sur SQLite neuve).
 """
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -14,11 +14,13 @@ from app.core.security import create_access_token, hash_password
 from app.models.ag import AgSondage
 from app.models.audit import AuditLog
 from app.models.lot import Lot
+from app.services.emailer import _date_fr
 from app.models.user import User, UserCopro
 from app.services import emailer
 from app.services.rappels_ag import run_rappels_sondage
 from tests.conftest import auth
 from tests.test_smtp_instance import FauxSMTP
+from tests.test_ag_sondage_dates import JOUR, JOUR_PLUS_2  # dates relatives
 
 
 class FauxSMTPAvecCorps(FauxSMTP):
@@ -78,7 +80,7 @@ def _creer(client, token, limite=None, propositions=None, duree=60):
             "date_limite": (limite or datetime.now() + timedelta(days=10)).isoformat(timespec="minutes"),
             "duree_minutes": duree,
             "propositions": propositions or [
-                {"date": "2027-01-12", "heure_debut": "16:00", "heure_fin": "19:00"}],
+                {"date": JOUR, "heure_debut": "16:00", "heure_fin": "19:00"}],
         },
     }
     r = client.post("/api/ag", json=corps, headers=auth(token))
@@ -108,8 +110,8 @@ def _apercu(client, token, ag_id):
 def test_invitation_aux_coproprietaires_avec_adresse(client, db, copro_a, syndic_a, token_a, smtp):
     marie, paul, claire = _immeuble(db, copro_a)
     ag = _creer(client, token_a, propositions=[
-        {"date": "2027-01-12", "heure_debut": "16:00", "heure_fin": "19:00"},
-        {"date": "2027-01-14", "heure_debut": "17:00", "heure_fin": "20:00"},
+        {"date": JOUR, "heure_debut": "16:00", "heure_fin": "19:00"},
+        {"date": JOUR_PLUS_2, "heure_debut": "17:00", "heure_fin": "20:00"},
     ])
 
     avant = _apercu(client, token_a, ag["id"])
@@ -127,8 +129,8 @@ def test_invitation_aux_coproprietaires_avec_adresse(client, db, copro_a, syndic
     assert invitation["sujet"] == "Sondage de dates — Résidence A : vos disponibilités"
     corps = invitation["corps"]
     assert "Plages proposées :" in corps
-    assert "  • mardi 12 janvier 2027, 16:00–19:00" in corps
-    assert "  • jeudi 14 janvier 2027, 17:00–20:00" in corps
+    assert f"  • {_date_fr(date.fromisoformat(JOUR))}, 16:00–19:00" in corps
+    assert f"  • {_date_fr(date.fromisoformat(JOUR_PLUS_2))}, 17:00–20:00" in corps
     assert "Durée estimée de l'assemblée : 60 minutes." in corps
     assert "Date limite pour répondre :" in corps
     assert f"https://copro.exemple.fr/ag/{ag['id']}/date" in corps
@@ -184,7 +186,7 @@ def test_409_sondage_clos_ou_date_limite_passee(client, db, copro_a, syndic_a, t
     clos = _creer(client, token_a)
     pid = _sondage(client, token_a, clos["id"])["propositions"][0]["id"]
     assert client.post(f"/api/ag/{clos['id']}/sondage/valider",
-                       json={"proposition_id": pid, "debut": "2027-01-12T16:00:00"},
+                       json={"proposition_id": pid, "debut": f"{JOUR}T16:00:00"},
                        headers=auth(token_a)).status_code == 200
     for action in ("inviter", "relancer"):
         r = client.post(f"/api/ag/{clos['id']}/sondage/{action}", headers=auth(token_a))
@@ -214,7 +216,7 @@ def test_rappel_au_syndic_une_seule_fois_apres_la_date_limite(client, db, copro_
     assert smtp[0]["sujet"] == "Rappel — Sondage de dates : choisissez le début — Résidence A"
     corps = smtp[0]["corps"]
     assert "La date limite du sondage de dates de la copropriété « Résidence A » est passée" in corps
-    assert "Meilleur début calculé : mardi 12 janvier 2027 à 17:30–18:30 " \
+    assert f"Meilleur début calculé : {_date_fr(date.fromisoformat(JOUR))} à 17:30–18:30 " \
            "(1 personne(s) disponible(s), 500 ‰)." in corps
     assert f"https://copro.exemple.fr/ag/{ag['id']}/date" in corps
     print("\n===== E-MAIL AU SYNDIC (généré par le test) =====\n" + corps + "\n===== FIN =====\n")
@@ -231,7 +233,7 @@ def test_pas_de_rappel_au_syndic_si_le_sondage_est_clos(client, db, copro_a, syn
     ag = _creer(client, token_a)
     pid = _sondage(client, token_a, ag["id"])["propositions"][0]["id"]
     assert client.post(f"/api/ag/{ag['id']}/sondage/valider",
-                       json={"proposition_id": pid, "debut": "2027-01-12T16:00:00"},
+                       json={"proposition_id": pid, "debut": f"{JOUR}T16:00:00"},
                        headers=auth(token_a)).status_code == 200
     assert run_rappels_sondage(db, maintenant=datetime.now() + timedelta(days=30))["envoyes"] == 0
     assert smtp == []
