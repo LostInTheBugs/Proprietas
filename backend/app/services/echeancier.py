@@ -53,8 +53,12 @@ def _avoirs(db: Session, ids: set[int], exercice, appels: dict) -> list[dict]:
     return out
 
 
-def echeancier(db: Session, copro, exercice, lot) -> dict:
-    """Échéancier de l'ensemble de `lot` pour `exercice`."""
+def echeancier(db: Session, copro, exercice, lot, aujourd_hui: date | None = None) -> dict:
+    """Échéancier de l'ensemble de `lot` pour `exercice`.
+
+    `aujourd_hui` permet aux tests de simuler une date ; par défaut, la date du jour.
+    """
+    jour = aujourd_hui or date.today()
     lot = ensembles.principal(db, lot)
     membres = ensembles.membres(db, lot)
     ids = {l.id for l in membres}
@@ -75,7 +79,7 @@ def echeancier(db: Session, copro, exercice, lot) -> dict:
         g["fonds"] = arrondi(g["fonds"] + D(l["fonds"] or 0))
         g["montant"] = arrondi(g["montant"] + D(l["montant"] or 0))
         g["reste"] = arrondi(g["reste"] + D(l["restant_du"] or 0))
-        g["echu"] = g["echu"] or bool(l["echu"])
+        g["echu"] = bool(g["echeance"] and g["echeance"] <= jour)
 
     lignes = []
     for g in groupes.values():
@@ -123,11 +127,12 @@ def echeancier(db: Session, copro, exercice, lot) -> dict:
 
 
 def statut_ensemble(e: dict) -> tuple[str, str]:
-    """Statut de synthèse d'un ensemble : à jour, en retard (arriérés ou échu impayé) ou à venir."""
+    """Statut de synthèse : « En retard » seulement si un appel dont l'échéance est passée
+    garde un reste dû ; sans reste « À jour », sinon « À venir »."""
+    if any(l["statut"] == "en_retard" for l in e["lignes"]):
+        return "en_retard", "En retard"
     if e["totaux"]["reste"] <= SEUIL:
         return "a_jour", "À jour"
-    if e["reste_arrieres"] > SEUIL or any(l["statut"] == "en_retard" for l in e["lignes"]):
-        return "en_retard", "En retard"
     return "a_venir", "À venir"
 
 
@@ -157,10 +162,14 @@ def texte_email(copro, e: dict) -> tuple[str, str]:
                       f"{fmt_eur(prochaine['appele'])} (reste dû sur cet appel : {fmt_eur(prochaine['reste'])})")
     lignes += [f"Total appelé pour {annee} : {fmt_eur(tot['appele'])}",
                f"Déjà réglé : {fmt_eur(tot['regle'])}",
-               f"Reste à payer : {fmt_eur(tot['reste'])}"]
+               f"Reste à payer : {fmt_eur(tot['reste'])}",
+               f"Situation : {statut_ensemble(e)[1]}"]
     if e["reste_arrieres"] > SEUIL:
-        lignes.append(f"Dont arriérés (échéance du {', '.join(sorted({date_fr(l['echeance']) for l in e['arrieres']}))}) : "
-                      f"{fmt_eur(e['reste_arrieres'])}")
+        echeances = ", ".join(sorted({date_fr(l["echeance"]) for l in e["arrieres"]}))
+        if any(l["statut"] == "en_retard" for l in e["arrieres"]):
+            lignes.append(f"Dont arriérés échus (échéance du {echeances}) : {fmt_eur(e['reste_arrieres'])}")
+        else:
+            lignes.append(f"Dont arriérés à échoir (échéance du {echeances}) : {fmt_eur(e['reste_arrieres'])}")
     if e["total_avoirs"] > SEUIL:
         lignes.append(f"Avoirs (crédit constaté en AG) : {fmt_eur(e['total_avoirs'])}")
     lignes.append("")

@@ -383,34 +383,38 @@ export default function Comptes() {
                 <table className="w-full text-sm" data-situation-generale>
                   <thead>
                     <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
-                      <th className="pb-2 font-medium">Copropriétaire</th>
-                      <th className="pb-2 font-medium">Lots</th>
-                      <th className="pb-2 text-right font-medium">Appelé</th>
-                      <th className="pb-2 text-right font-medium">Réglé</th>
-                      <th className="pb-2 text-right font-medium">Reste</th>
-                      <th className="pb-2 text-right font-medium">Arriérés</th>
-                      <th className="pb-2 font-medium">Statut</th>
+                      <th className="px-2 pb-2 font-medium">Copropriétaire</th>
+                      <th className="px-2 pb-2 font-medium">Lots</th>
+                      <th className="px-2 pb-2 text-right font-medium">Appelé</th>
+                      <th className="px-2 pb-2 text-right font-medium">Réglé</th>
+                      <th className="px-2 pb-2 text-right font-medium">Reste</th>
+                      <th className="px-2 pb-2 text-right font-medium">Arriérés</th>
+                      <th className="px-2 pb-2 font-medium">Statut</th>
                     </tr>
                   </thead>
                   <tbody>
                     {situation.lignes.map((l) => (
                       <tr key={l.nom + l.lots.join(",")} className="border-b border-slate-100">
-                        <td className="py-1.5">{l.nom}</td>
-                        <td className="py-1.5">{l.lots.join(", ")}</td>
-                        <td className="py-1.5 text-right tabular-nums">{fmtEUR(l.appele)}</td>
-                        <td className="py-1.5 text-right tabular-nums">{fmtEUR(l.regle)}</td>
-                        <td className="py-1.5 text-right tabular-nums">{fmtEUR(l.reste)}</td>
-                        <td className="py-1.5 text-right tabular-nums">{fmtEUR(l.arrieres)}</td>
-                        <td className="py-1.5">{l.statut_label}</td>
+                        <td className="px-2 py-1.5">{l.nom}</td>
+                        <td className="px-2 py-1.5">{l.lots.join(", ")}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{fmtEUR(l.appele)}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{fmtEUR(l.regle)}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{fmtEUR(l.reste)}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{fmtEUR(l.arrieres)}</td>
+                        <td className="px-2 py-1.5">
+                          <Badge color={l.statut === "en_retard" ? "red" : l.statut === "a_jour" ? "green" : "amber"}>
+                            {l.statut_label}
+                          </Badge>
+                        </td>
                       </tr>
                     ))}
                     <tr className="font-semibold">
-                      <td className="py-1.5">Total</td>
+                      <td className="px-2 py-1.5">Total</td>
                       <td />
-                      <td className="py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.appele)}</td>
-                      <td className="py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.regle)}</td>
-                      <td className="py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.reste)}</td>
-                      <td className="py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.arrieres)}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.appele)}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.regle)}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.reste)}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{fmtEUR(situation.totaux.arrieres)}</td>
                       <td />
                     </tr>
                   </tbody>

@@ -10,7 +10,7 @@ from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, 
 from app.services.echeancier import RAPPEL, date_fr
 from app.services.pdf_base import fmt_eur, page_margins, register_fonts, style, table_style
 
-LARGEURS = (18, 40, 20, 18, 20, 19, 19, 20)   # mm — total 174 mm (A4 utile)
+LARGEURS = (22, 36, 20, 18, 20, 19, 19, 20)   # mm — total 174 mm (A4 utile)
 ENTETES = ("Échéance", "Libellé", "Charges", "Fonds trav.", "Total", "Réglé", "Reste", "Statut")
 
 

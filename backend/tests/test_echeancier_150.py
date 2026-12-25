@@ -191,6 +191,32 @@ def test_150_echeancier_statut_en_retard(client, db, copro_a, syndic_a, token_a)
     assert service.statut_ensemble(e) == ("en_retard", "En retard")
 
 
+def test_150_statut_au_25_12_2026_appels_2027_a_venir(client, db, copro_a, syndic_a, token_a):
+    """Au 25/12/2026, tous les appels de 2027 (provisions et arriérés) sont à échéance future :
+    « À venir », jamais « En retard », dans l'échéancier, le tableau partagé et l'e-mail."""
+    alice, bob, lot1, lot12, lot2, ex = _copro_150(db, copro_a, syndic_a)
+    _generer(client, token_a, ex)
+    _arrieres(db, copro_a, ex, lot1, lot12, lot2)
+    db.commit()
+    jour = date(2026, 12, 25)
+    for lot in (lot1, lot2):
+        e = service.echeancier(db, copro_a, ex, lot, aujourd_hui=jour)
+        assert all(l["statut"] != "en_retard" for l in e["lignes"])
+        assert all(l["statut"] == "a_venir" for l in e["lignes"])
+        assert service.statut_ensemble(e) == ("a_venir", "À venir")
+    e_alice = service.echeancier(db, copro_a, ex, lot1, aujourd_hui=jour)
+    _sujet, corps = service.texte_email(copro_a, e_alice)
+    assert "Situation : À venir" in corps and "En retard" not in corps
+    assert "arriérés à échoir" in corps
+    # Sans reste : « À jour ». Avec une échéance passée impayée : « En retard ».
+    assert service.statut_ensemble({"lignes": [], "totaux": {"reste": 0}, "reste_arrieres": 0}) == ("a_jour", "À jour")
+    e_echu = service.echeancier(db, copro_a, ex, lot1, aujourd_hui=date(2028, 1, 1))
+    assert any(l["statut"] == "en_retard" for l in e_echu["lignes"])
+    assert service.statut_ensemble(e_echu) == ("en_retard", "En retard")
+    _sujet, corps_echu = service.texte_email(copro_a, e_echu)
+    assert "Situation : En retard" in corps_echu and "arriérés échus" in corps_echu
+
+
 # ------------------------------------------------------------------ A.2 PDF
 def test_150_pdf_echeancier(client, db, copro_a, syndic_a, token_a):
     alice, bob, lot1, lot12, lot2, ex = _copro_150(db, copro_a, syndic_a)
