@@ -1,4 +1,4 @@
-## À venir
+## 2026.12.036 — 2026-12-26
 
 - Réglages : la page ne s'affiche plus vide. La migration des comptes bancaires de la tâche 153 a ajouté dix colonnes sans valeur par défaut ; restées NULL sur les copropriétés existantes, neuf champs texte faisaient échouer la validation de la réponse de `GET /api/copro` (erreur 500), et l'écran des réglages, qui attend la copropriété, ne rendait rien. La lecture de ces champs vides ne plante plus (chaîne vide renvoyée) et une erreur de chargement s'affiche à la place d'une page blanche ; un IBAN existant non conforme est signalé « IBAN existant non conforme, à corriger » dans la carte Comptes bancaires ; chaque carte est entourée d'un garde-fou React qui affiche un message si son rendu échoue au lieu de blanchir toute la page. L'écriture reste stricte : un IBAN (clé modulo 97) ou un BIC non conforme envoyé à l'enregistrement est toujours refusé en 422 ; un texte déjà stocké n'est pas modifié.
 
