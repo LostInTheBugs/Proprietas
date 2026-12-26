@@ -53,12 +53,24 @@ def test_lecture_tresorerie_champs_nuls_sans_500(client, db, copro_a, token_a):
 
 
 def test_ecriture_reste_stricte(client, db, copro_a, token_a):
-    """Lecture tolérante, écriture stricte : un IBAN non conforme envoyé au PUT est refusé 422."""
+    """Lecture tolérante, écriture stricte : un IBAN non conforme envoyé au PUT est refusé 422.
+    Tâche 158 : la validation ne porte que sur un IBAN MODIFIÉ — l'IBAN en base est donc conforme
+    avant l'envoi de la valeur fautive."""
+    IBAN_VALIDE = "FR76 3000 6000 0112 3456 7890 189"
     _colonnes_nulles(db, copro_a)
+    db.execute(text("UPDATE coproprietes SET compte_bancaire_separe = :v WHERE id = :id"),
+               {"v": IBAN_VALIDE, "id": copro_a.id})
+    db.commit()
+    db.expire_all()
     r = client.put("/api/copro", headers=auth(token_a), json={"compte_bancaire_separe": IBAN_NON_CONFORME})
     assert r.status_code == 422
     assert "clé de contrôle invalide" in r.json()["detail"]
-    # Un PUT qui ne touche pas à l'IBAN existant non conforme passe (et relit les champs NULL).
+    # Ancien IBAN non conforme en base (saisie antérieure) : un PUT qui ne le modifie pas passe
+    # et relit les champs NULL (tâche 158, point 4).
+    db.execute(text("UPDATE coproprietes SET compte_bancaire_separe = :v WHERE id = :id"),
+               {"v": IBAN_NON_CONFORME, "id": copro_a.id})
+    db.commit()
+    db.expire_all()
     r2 = client.put("/api/copro", headers=auth(token_a), json={"appel_nb_defaut": 12})
     assert r2.status_code == 200, r2.text
     assert r2.json()["compte_syndicat_bic"] == ""

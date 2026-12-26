@@ -288,16 +288,20 @@ class CoproOut(BaseModel):
         """Colonne ajoutée par ALTER TABLE : NULL sur les lignes existantes."""
         return 0.0 if v is None else v
 
-    @field_validator("compte_bancaire_separe", "compte_syndicat_titulaire", "compte_syndicat_banque",
-                     "compte_syndicat_bic", "fonds_travaux_titulaire", "fonds_travaux_banque",
-                     "fonds_travaux_iban", "fonds_travaux_bic", "fonds_travaux_type",
-                     "fonds_travaux_versement", "fonds_travaux_compte", mode="before")
+    @field_validator("*", mode="before")
     @classmethod
-    def _textes_bancaires_jamais_none(cls, v):
-        """Colonnes de la migration b153c0f1a2d3 (NULLABLE, sans server_default) : NULL sur les
-        lignes existantes — ne jamais renvoyer None (ResponseValidationError → 500 sur /api/copro).
-        Lecture tolérante ; l'écriture reste stricte (PUT /api/copro : IBAN clé mod 97, BIC, 422)."""
-        return "" if v is None else v
+    def _textes_jamais_none(cls, v, info):
+        """Tous les champs TEXTE de la lecture : un NULL en base est lu comme chaîne vide
+        (validateur générique : tout champ dont l'annotation est `str`, jamais une liste à tenir
+        à jour). Sans lui, un seul NULL (colonne ajoutée par migration, PUT avec null) faisait
+        échouer la sérialisation (ResponseValidationError → 500 sur /api/copro et toute la page
+        Réglages). Lecture tolérante uniquement : l'écriture reste stricte (PUT /api/copro :
+        IBAN clé mod 97, BIC, 422)."""
+        if v is None:
+            champ = cls.model_fields.get(info.field_name)
+            if champ is not None and champ.annotation is str:
+                return ""
+        return v
     totp_policy: str = "off"  # double authentification : off | syndic | all
 
     @field_validator("totp_policy", mode="before")
