@@ -1,4 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import ValidationError
+from sqlalchemy import String, Text
 from sqlalchemy.orm import Session
 from app.core import audit
 from app.core.database import get_db
@@ -109,22 +111,42 @@ def update_copro(
 ):
     copro = get_or_create_copro(db, user)
     champs = data.model_dump(exclude_unset=True)
+    # Tâche 158 (point 3) : un champ TEXTE envoyé à null devient "" — sinon NULL était écrit en
+    # base et la sérialisation de la réponse (puis tout GET /api/copro) faisait 500. Un champ texte
+    # obligatoire (non nullable, sans valeur par défaut : `nom`) est refusé 422 clair. Colonnes
+    # reconnues par le type et les contraintes SQLAlchemy du modèle : aucune liste à tenir à jour.
+    colonnes = Copropriete.__table__.columns
+    for champ, valeur in list(champs.items()):
+        colonne = colonnes.get(champ)
+        if valeur is None and colonne is not None and isinstance(colonne.type, (String, Text)):
+            if not colonne.nullable and colonne.default is None and colonne.server_default is None:
+                libelle = LIBELLES_OBLIGATOIRES.get(champ, f"Le champ « {champ} »")
+                raise HTTPException(422, f"{libelle} ne peut pas être nul : envoyez une chaîne vide.")
+            champs[champ] = ""
     if "transparence_comptes" in champs:
         valeur = (champs["transparence_comptes"] or "").strip()
         if valeur not in ("prive", "partage"):
             raise HTTPException(422, "Transparence des comptes : valeur attendue « prive » ou « partage ».")
         champs["transparence_comptes"] = valeur
     # Comptes bancaires (tâche 153) : IBAN (clé mod 97) et BIC validés côté serveur, 422 clair.
+    # Tâche 158 (point 4) : SEULEMENT s'ils sont modifiés (valeur normalisée différente de celle
+    # en base). Un ancien IBAN non conforme resté en base ne bloque plus l'enregistrement de la
+    # ville ni des autres champs ; inchangé, il n'est ni revalidé, ni réécrit, ni audité.
     for champ, (libelle, genre) in CHAMPS_BANCAIRES_CONTROLES.items():
         if champ not in champs:
             continue
+        envoi = "" if champs[champ] is None else str(champs[champ])
+        stocke = getattr(copro, champ) or ""
+        if _normaliser_bancaire(envoi) == _normaliser_bancaire(stocke):
+            champs.pop(champ)
+            continue
         try:
             if genre == "iban":
-                comptes_bancaires.valider_iban(champs[champ], libelle)
-                champs[champ] = (comptes_bancaires.formater_iban(champs[champ])
-                                 if (champs[champ] or "").strip() else "")
+                comptes_bancaires.valider_iban(envoi, libelle)
+                champs[champ] = (comptes_bancaires.formater_iban(envoi)
+                                 if envoi.strip() else "")
             else:
-                champs[champ] = comptes_bancaires.valider_bic(champs[champ], libelle)
+                champs[champ] = comptes_bancaires.valider_bic(envoi, libelle)
         except ValueError as e:
             raise HTTPException(422, str(e))
     if "fonds_travaux_type" in champs:
@@ -155,9 +177,19 @@ def update_copro(
         copro.compte_bancaire_modifie_le = datetime.now()
         audit.enregistrer(db, "coordonnees_bancaires", user=user, copro_id=copro.id,
                           detail="Coordonnées bancaires — " + " ; ".join(changements), request=request)
+    # Validation de la réponse AVANT le commit : si l'état relu n'est pas sérialisable, rien
+    # n'est enregistré (auparavant la ResponseValidationError arrivait APRÈS le commit et le PUT
+    # en 500 laissait la valeur en base).
+    try:
+        db.flush()
+        sortie = CoproOut.model_validate(copro)
+    except ValidationError as e:
+        db.rollback()
+        details = "; ".join(f"{'.'.join(str(x) for x in err['loc']) or 'copropriété'} : {err['msg']}"
+                            for err in e.errors()[:3])
+        raise HTTPException(422, f"Réglages refusés, rien n'a été enregistré ({details}).")
     db.commit()
-    db.refresh(copro)
-    return copro
+    return sortie
 
 
 # Champs des comptes bancaires contrôlés à l'enregistrement (libellé affiché, genre de contrôle).
@@ -168,6 +200,16 @@ CHAMPS_BANCAIRES_CONTROLES = {
     "fonds_travaux_bic": ("BIC du compte du fonds de travaux", "bic"),
 }
 CHAMPS_BANCAIRES_AUDITES = tuple(CHAMPS_BANCAIRES_CONTROLES)
+# Champs texte obligatoires de Copropriete : un null est refusé 422 (libellé du message).
+LIBELLES_OBLIGATOIRES = {
+    "nom": "Le nom de la copropriété",
+    "jitsi_url": "Le serveur Jitsi",
+}
+
+
+def _normaliser_bancaire(valeur) -> str:
+    """Comparaison IBAN/BIC avec la valeur en base : sans espaces, en majuscules."""
+    return "".join(str(valeur or "").split()).upper()
 
 
 @router.post("/transfert-fonds-travaux", response_model=MouvementOut)

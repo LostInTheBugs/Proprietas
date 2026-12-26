@@ -15,10 +15,47 @@ import { RessourcesCard } from "../components/Ressources";
 import { SupervisionCard } from "../components/Supervision";
 import { DriveCard } from "../components/Drive";
 
+// Champs texte/booléens/nombreux du bloc « Copropriété » (bouton Enregistrer commun aux cartes
+// Copropriété, Comptes bancaires et Fonds de travaux) : seuls ceux qui ont changé sont envoyés.
+const CHAMPS_COPRO_BLOC: (keyof Copro)[] = [
+  "nom", "adresse", "ville", "code_postal", "annee_construction",
+  "fonds_travaux_actif", "fonds_travaux_taux_pct", "fonds_travaux_depuis", "fonds_travaux_compte",
+  "compte_bancaire_separe", "compte_syndicat_titulaire", "compte_syndicat_banque",
+  "compte_syndicat_bic", "fonds_travaux_titulaire", "fonds_travaux_banque", "fonds_travaux_iban",
+  "fonds_travaux_bic", "fonds_travaux_type", "fonds_travaux_versement", "notes",
+];
+
+// null et "" sont la même chose pour un champ texte : rien à envoyer s'ils sont équivalents.
+function valeurComparable(v: unknown): unknown {
+  return v === null || v === undefined ? "" : v;
+}
+
+function champsModifies<T extends object>(actuel: T, reference: T | null, cles: (keyof T)[]): Partial<T> {
+  const sortie: Partial<T> = {};
+  for (const cle of cles) {
+    if (valeurComparable(actuel[cle]) !== valeurComparable(reference ? reference[cle] : undefined)) {
+      sortie[cle] = actuel[cle];
+    }
+  }
+  return sortie;
+}
+
+// Erreur de chargement d'un onglet, avec son bouton « Réessayer » (tâche 158, point 6).
+function ErreurChargement({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="space-y-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+      <p>{message}</p>
+      <Button variant="secondary" onClick={onRetry}>Réessayer</Button>
+    </div>
+  );
+}
+
 export default function Settings() {
   const { user: me, refresh } = useUser();
   const isSyndic = me?.role === "syndic";
   const [copro, setCopro] = useState<Copro | null>(null);
+  // Dernier état connu du serveur : sert au diff sale (n'envoyer que les champs modifiés, tâche 158).
+  const [refCopro, setRefCopro] = useState<Copro | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   // Mes coordonnées (Réglages → Mes informations) — auto-édition PUT /auth/me.
   const [moi, setMoi] = useState({ prenom: "", nom: "", email: "", adresse: "", telephone: "" });
@@ -33,8 +70,12 @@ export default function Settings() {
   const [adminInstance, setAdminInstance] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
-  // Chargement de la copropriété (GET /copro) : erreur affichée au lieu d'une page blanche.
-  const [erreurChargement, setErreurChargement] = useState("");
+  // Erreurs de chargement PAR ONGLET (tâche 158, point 6) : la page et ses onglets s'affichent
+  // toujours ; chaque onglet montre sa propre erreur et un bouton « Réessayer ».
+  const [erreurCopro, setErreurCopro] = useState("");
+  const [erreurUsers, setErreurUsers] = useState("");
+  const [erreurTresorerie, setErreurTresorerie] = useState("");
+  const [erreurAdmin, setErreurAdmin] = useState("");
   // Transfert interne compte du syndicat → compte du fonds de travaux (tâche 153, choix b).
   const [transfert, setTransfert] = useState({ date: new Date().toISOString().slice(0, 10), montant: "" });
   const [transfertMsg, setTransfertMsg] = useState("");
@@ -73,16 +114,29 @@ export default function Settings() {
   }, [me?.theme]);
 
   async function loadComptes() {
-    setUsers(await api.get<User[]>("/auth/users"));
+    setErreurUsers("");
+    try {
+      setUsers(await api.get<User[]>("/auth/users"));
+    } catch (e) {
+      setErreurUsers(e instanceof Error ? e.message : "Erreur");
+    }
   }
 
   // Voie postale (art. 42-1) : enregistrée à chaque clic, indépendamment des coordonnées.
   const [postale, setPostale] = useState(false);
   useEffect(() => { setPostale(!!me?.notification_postale); }, [me?.notification_postale]);
-  // Onglet « Serveur » (mises à jour, administrateurs) : administrateurs de l'instance seulement.
-  useEffect(() => {
-    api.get<{ instance_admin: boolean }>("/updates/me").then((r) => setAdminInstance(r.instance_admin)).catch(() => {});
-  }, []);
+  // Onglet « Serveur » (mises à jour, administrateurs) : administrateurs de l'instance seulement
+  // pour ses cartes ; l'onglet lui-même est aussi ouvert au syndic (tâche 158, point 6).
+  async function chargerAdmin() {
+    setErreurAdmin("");
+    try {
+      const r = await api.get<{ instance_admin: boolean }>("/updates/me");
+      setAdminInstance(r.instance_admin);
+    } catch (e) {
+      setErreurAdmin(e instanceof Error ? e.message : "Erreur");
+    }
+  }
+  useEffect(() => { chargerAdmin(); }, []);
   async function changerVoiePostale(v: boolean) {
     setError("");
     try {
@@ -130,14 +184,23 @@ export default function Settings() {
     api.post("/auth/theme", { theme: t }).catch(() => {});
   }
 
-  useEffect(() => {
-    api.get<Copro>("/copro").then((c) => {
+  // Chargement de la copropriété (GET /copro) : son échec n'empêche plus la page ni les onglets
+  // de s'afficher (tâche 158, point 6) ; l'erreur et « Réessayer » vivent dans les onglets qui en
+  // dépendent (Copropriété, E-mails et relances).
+  async function chargerCopro() {
+    setErreurCopro("");
+    try {
+      const c = await api.get<Copro>("/copro");
       setCopro(c);
+      setRefCopro(c);
       if (c.relance_auto) {
         api.get<{ prochaine: string | null }>("/relances/prochaine").then((r) => setProchaineDate(r.prochaine ? new Date(r.prochaine).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : null)).catch(() => {});
       }
-    }).catch((e) => setErreurChargement(e instanceof Error ? e.message : "erreur serveur"));
-  }, []);
+    } catch (e) {
+      setErreurCopro(e instanceof Error ? e.message : "erreur serveur");
+    }
+  }
+  useEffect(() => { chargerCopro(); }, []);
 
   // Comptes utilisateurs : chargés seulement pour le syndic (l'API refuse les
   // copropriétaires — et l'effet attend que le rôle soit connu).
@@ -161,36 +224,45 @@ export default function Settings() {
 
   // Comptes bancaires de la copropriété : visibles par le copropriétaire
   // (le syndic les consulte/modifie dans ses propres cartes).
+  async function chargerTresorerie() {
+    setErreurTresorerie("");
+    try {
+      setTresorerie(await api.get<Tresorerie>("/copro/tresorerie"));
+    } catch (e) {
+      setErreurTresorerie(e instanceof Error ? e.message : "Erreur");
+    }
+  }
   useEffect(() => {
     if (!me || isSyndic) return;
-    api.get<Tresorerie>("/copro/tresorerie").then(setTresorerie).catch(() => {});
+    chargerTresorerie();
   }, [me?.id, isSyndic]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Tâche 158 (point 5) : la réponse d'un bloc ne remplace QUE les champs de ce bloc — les
+  // saisies en cours dans les autres blocs (ville tapée puis « Enregistrer » des appels de fonds)
+  // ne sont plus écrasées par le `setCopro(updated)` global d'avant.
+  function appliquerBloc(updated: Copro, cles: (keyof Copro)[]) {
+    const fusion = (base: Copro): Copro => {
+      const copie = { ...base } as Record<string, unknown>;
+      for (const cle of cles) copie[cle as string] = updated[cle];
+      return copie as unknown as Copro;
+    };
+    setCopro((prev) => (prev ? fusion(prev) : updated));
+    setRefCopro((prev) => fusion(prev ?? updated));
+  }
 
   async function saveCopro() {
     if (!copro) return;
     setSaved(false);
     setError("");
+    // Tâche 158 (points 2 et 4) : n'envoyer QUE les champs MODIFIÉS du bloc. L'ancien code
+    // renvoyait tout le formulaire, dont un ancien IBAN non conforme en base, ce qui bloquait
+    // l'enregistrement de la ville.
+    const payload = champsModifies(copro, refCopro, [...CHAMPS_COPRO_BLOC]);
+    const cles = Object.keys(payload) as (keyof Copro)[];
+    if (cles.length === 0) { setSaved(true); return; }
     try {
-      const updated = await api.put<Copro>("/copro", {
-        nom: copro.nom, adresse: copro.adresse, ville: copro.ville,
-        code_postal: copro.code_postal, annee_construction: copro.annee_construction,
-        fonds_travaux_actif: copro.fonds_travaux_actif,
-        fonds_travaux_taux_pct: copro.fonds_travaux_taux_pct,
-        fonds_travaux_depuis: copro.fonds_travaux_depuis,
-        fonds_travaux_compte: copro.fonds_travaux_compte,
-        compte_bancaire_separe: copro.compte_bancaire_separe ?? "",
-        compte_syndicat_titulaire: copro.compte_syndicat_titulaire ?? "",
-        compte_syndicat_banque: copro.compte_syndicat_banque ?? "",
-        compte_syndicat_bic: copro.compte_syndicat_bic ?? "",
-        fonds_travaux_titulaire: copro.fonds_travaux_titulaire ?? "",
-        fonds_travaux_banque: copro.fonds_travaux_banque ?? "",
-        fonds_travaux_iban: copro.fonds_travaux_iban ?? "",
-        fonds_travaux_bic: copro.fonds_travaux_bic ?? "",
-        fonds_travaux_type: copro.fonds_travaux_type ?? "",
-        fonds_travaux_versement: copro.fonds_travaux_versement ?? "",
-        notes: copro.notes,
-      });
-      setCopro(updated);
+      const updated = await api.put<Copro>("/copro", payload);
+      appliquerBloc(updated, cles);
       setSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur");
@@ -215,7 +287,7 @@ export default function Settings() {
     setError("");
     try {
       const updated = await api.put<Copro>("/copro", { transparence_comptes: copro.transparence_comptes ?? "prive" });
-      setCopro(updated);
+      appliquerBloc(updated, ["transparence_comptes"]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur");
     }
@@ -231,7 +303,7 @@ export default function Settings() {
         appel_mois_avance: copro.appel_mois_avance ?? 1,
         appel_nb_defaut: copro.appel_nb_defaut ?? 4,
       });
-      setCopro(updated);
+      appliquerBloc(updated, ["appel_jour_echeance", "appel_mois_avance", "appel_nb_defaut"]);
       setSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur");
@@ -250,7 +322,8 @@ export default function Settings() {
         relance_heure: copro.relance_heure,
         relance_minimum: copro.relance_minimum,
       });
-      setCopro(updated);
+      appliquerBloc(updated, ["relance_auto", "relance_frequence", "relance_jour", "relance_heure",
+        "relance_minimum"]);
       setSaved(true);
       const r = await api.get<{ prochaine: string | null }>("/relances/prochaine");
       setProchaineDate(r.prochaine ? new Date(r.prochaine).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : null);
@@ -286,7 +359,7 @@ export default function Settings() {
     setError("");
     try {
       const r = await api.put<Copro>("/copro", { jitsi_url: copro.jitsi_url ?? "" });
-      setCopro({ ...copro, jitsi_url: r.jitsi_url });
+      appliquerBloc(r, ["jitsi_url"]);
       setSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur");
@@ -314,30 +387,30 @@ export default function Settings() {
     }
   }
 
-  if (!copro) {
-    return (
-      <div className="max-w-2xl space-y-6">
-        <div>
-          <h1 className="text-xl font-bold text-slate-800">Réglages</h1>
-        </div>
-        <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-          {erreurChargement
-            ? `Impossible de charger les réglages : ${erreurChargement}`
-            : "Chargement des réglages…"}
-        </p>
-      </div>
-    );
-  }
-
   // Onglets : la page devenait trop longue. L'onglet choisi est dans l'adresse (?onglet=…).
+  // Tâche 158 (point 6) : la coquille et les onglets ne dépendent plus de /api/copro ; l'onglet
+  // Serveur (mises à jour) est toujours accessible au syndic ou à l'administrateur de l'instance.
   const onglets: [string, string][] = [
     ["compte", "Mon compte"],
     ...(isSyndic ? [["copropriete", "Copropriété"], ["utilisateurs", "Utilisateurs"],
       ["emails", "E-mails et relances"], ["sauvegarde", "Sauvegarde et stockage"]] as [string, string][] : []),
-    ...(adminInstance ? [["serveur", "Serveur"]] as [string, string][] : []),
+    ...(isSyndic || adminInstance ? [["serveur", "Serveur"]] as [string, string][] : []),
   ];
   const onglet = onglets.some(([k]) => k === params.get("onglet")) ? params.get("onglet")! : "compte";
   const choisir = (k: string) => setParams(k === "compte" ? {} : { onglet: k }, { replace: true });
+
+  // Copropriété non chargée : l'erreur (et « Réessayer ») s'affiche DANS l'onglet qui en a besoin,
+  // jamais à la place de la page (la page Réglages et l'onglet Serveur restent utilisables).
+  const blocCoproIndisponible = !copro ? (
+    <Card title="Réglages de la copropriété">
+      {erreurCopro ? (
+        <ErreurChargement message={`Impossible de charger les réglages de la copropriété : ${erreurCopro}`}
+          onRetry={() => chargerCopro()} />
+      ) : (
+        <p className="text-sm text-slate-500">Chargement des réglages de la copropriété…</p>
+      )}
+    </Card>
+  ) : null;
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -520,9 +593,16 @@ export default function Settings() {
         </Card>
       )}
 
+      {!isSyndic && !tresorerie && erreurTresorerie && (
+        <Card title="Trésorerie de la copropriété">
+          <ErreurChargement message={`Impossible de charger la trésorerie : ${erreurTresorerie}`}
+            onRetry={() => chargerTresorerie()} />
+        </Card>
+      )}
+
       </>)}
 
-      {onglet === "copropriete" && (<>
+      {onglet === "copropriete" && (copro ? (<>
       {isSyndic && (<Card title="Copropriété">
         <div className="space-y-3">
           <Input label="Nom" value={copro.nom} onChange={(e) => setCopro({ ...copro, nom: e.target.value })} />
@@ -750,9 +830,9 @@ export default function Settings() {
         </div>
       </Card>)}
 
-      </>)}
+      </>) : blocCoproIndisponible)}
 
-      {onglet === "emails" && (<>
+      {onglet === "emails" && (copro ? (<>
       {isSyndic && (<Card title="Envoi des emails (convocations AG)">
         <div className="space-y-3">
           <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600">
@@ -876,7 +956,7 @@ export default function Settings() {
         </div>
       </Card>)}
 
-      </>)}
+      </>) : blocCoproIndisponible)}
 
       {onglet === "sauvegarde" && (<>
       {isSyndic && <SauvegardeCard />}
@@ -891,6 +971,11 @@ export default function Settings() {
           Les réglages de la copropriété (fonds de travaux, envoi des emails, relances automatiques,
           comptes utilisateurs) sont réservés au syndic.
         </p>
+      )}
+
+      {onglet === "utilisateurs" && isSyndic && erreurUsers && (
+        <ErreurChargement message={`Impossible de charger les comptes utilisateurs : ${erreurUsers}`}
+          onRetry={() => loadComptes()} />
       )}
 
       {onglet === "utilisateurs" && isSyndic && <ComptesACompleterCard onChanged={loadComptes} />}
@@ -959,11 +1044,25 @@ export default function Settings() {
       )}
 
       {onglet === "serveur" && (<>
-      <RessourcesCard />
-      <SupervisionCard />
-      <UpdatesCard />
-      <InstanceAdminsCard myId={me?.id} />
-      <ComptesBloquesCard />
+      {erreurAdmin && (
+        <ErreurChargement message={`Impossible de vérifier les droits d'administration : ${erreurAdmin}`}
+          onRetry={() => chargerAdmin()} />
+      )}
+      {adminInstance ? (<>
+        <RessourcesCard />
+        <SupervisionCard />
+        <UpdatesCard />
+        <InstanceAdminsCard myId={me?.id} />
+        <ComptesBloquesCard />
+      </>) : (
+        <Card title="Mises à jour">
+          <p className="text-sm leading-relaxed text-slate-600">
+            Les mises à jour de Proprietas sont pilotées par l'administrateur de l'instance : lui seul
+            voit l'état des versions et peut lancer une mise à jour. Demandez-lui de vous tenir informé,
+            ou signalez-lui la version que vous utilisez (elle figure en bas de la barre latérale).
+          </p>
+        </Card>
+      )}
       </>)}
 
       {modal && (
