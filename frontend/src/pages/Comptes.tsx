@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { api, uploadDocument } from "../api";
 import { useUser } from "../auth";
@@ -11,6 +11,7 @@ import { TableMouvements } from "../components/TableMouvements";
 import { AvancesCard } from "../components/Avances";
 import { OptionsCles, useCles, type Cle } from "../components/Cles";
 import { grouperParts, sommeCentimes } from "../ensembleAppel";
+import { nouvelleCle, useEnvoi } from "../useEnvoi";
 
 export default function Comptes() {
   const { user } = useUser();
@@ -762,15 +763,18 @@ function AppelModal({ exId, lots, cles, onClose, onSaved, onError }: { exId: num
   const [ft, setFt] = useState(true);
   const [nature, setNature] = useState<"provisions" | "travaux">("provisions");
   const travaux = nature === "travaux";
+  const { enCours: busy, lancer } = useEnvoi();
   async function save() {
-    try {
-      await api.post(`/exercices/${exId}/appels`, {
-        libelle, montant_total: Number(montant), date_emission: dateEmission,
-        date_echeance: dateEcheance || null, inclut_fonds_travaux: ft && !travaux, cle_id: cleId === "" ? null : Number(cleId),
-        nature,
-      });
-      onSaved();
-    } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
+    await lancer(async () => {
+      try {
+        await api.post(`/exercices/${exId}/appels`, {
+          libelle, montant_total: Number(montant), date_emission: dateEmission,
+          date_echeance: dateEcheance || null, inclut_fonds_travaux: ft && !travaux, cle_id: cleId === "" ? null : Number(cleId),
+          nature,
+        });
+        onSaved();
+      } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
+    });
   }
   return (
     <Modal open title="Appel de fonds" onClose={onClose}>
@@ -816,7 +820,7 @@ function AppelModal({ exId, lots, cles, onClose, onSaved, onError }: { exId: num
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Annuler</Button>
-          <Button onClick={save}>Créer l'appel</Button>
+          <Button onClick={save} disabled={busy}>{busy ? "Enregistrement…" : "Créer l'appel"}</Button>
         </div>
       </div>
     </Modal>
@@ -1004,7 +1008,7 @@ function RegenererAppelsModal({ exId, nbInitial, onClose, onSaved }: {
         )}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Annuler</Button>
-          <Button onClick={regenerer} disabled={busy || !apercu}>Regénérer</Button>
+          <Button onClick={regenerer} disabled={busy || !apercu}>{busy ? "Enregistrement…" : "Regénérer"}</Button>
         </div>
       </div>
     </Modal>
@@ -1059,31 +1063,35 @@ function MouvementModal({ exId, exercices, lots, contrats, documents, comptes, c
       .catch(() => { if (vivant) setAppelsLettrage([]); });
     return () => { vivant = false; };
   }, [type, lotId]);
+  const { enCours: busy, lancer } = useEnvoi();
+  const cleEnvoi = useRef(nouvelleCle());
   async function save() {
-    try {
-      // Nouveau fichier joint : déposé dans Documents (catégorie facture), puis rattaché.
-      let docId = documentId === "" ? null : Number(documentId);
-      if (fichier) {
-        const doc = await uploadDocument("facture", libelle || fichier.name, fichier);
-        docId = doc.id;
-      }
-      const corps = {
-        date, libelle, type, categorie, montant: Number(montant),
-        lot_id: lotId === "" ? null : Number(lotId),
-        appel_id: type === "encaissement" && lotId !== "" && appelId !== "" ? Number(appelId) : null,
-        exercice_id: Number(exerciceId),
-        contrat_id: contratId === "" ? null : Number(contratId),
-        document_id: docId,
-        avance_par_id: (type === "depense" && avanceParId !== "" && !aPayer) || reglementAvance ? Number(avanceParId) : null,
-        a_payer: aPayer,
-        cle_id: type === "depense" && lotId === "" && categorie !== "avance" && cleId !== "" ? Number(cleId) : null,
-        echeance: aPayer && echeance ? echeance : null,
-        recuperable_pct: type === "depense" && recup !== "" ? Number(recup) : null,
-      };
-      if (initial) await api.put(`/mouvements/${initial.id}`, corps);
-      else await api.post(`/exercices/${exerciceId}/mouvements`, corps);
-      onSaved();
-    } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
+    await lancer(async () => {
+      try {
+        // Nouveau fichier joint : déposé dans Documents (catégorie facture), puis rattaché.
+        let docId = documentId === "" ? null : Number(documentId);
+        if (fichier) {
+          const doc = await uploadDocument("facture", libelle || fichier.name, fichier);
+          docId = doc.id;
+        }
+        const corps = {
+          date, libelle, type, categorie, montant: Number(montant),
+          lot_id: lotId === "" ? null : Number(lotId),
+          appel_id: type === "encaissement" && lotId !== "" && appelId !== "" ? Number(appelId) : null,
+          exercice_id: Number(exerciceId),
+          contrat_id: contratId === "" ? null : Number(contratId),
+          document_id: docId,
+          avance_par_id: (type === "depense" && avanceParId !== "" && !aPayer) || reglementAvance ? Number(avanceParId) : null,
+          a_payer: aPayer,
+          cle_id: type === "depense" && lotId === "" && categorie !== "avance" && cleId !== "" ? Number(cleId) : null,
+          echeance: aPayer && echeance ? echeance : null,
+          recuperable_pct: type === "depense" && recup !== "" ? Number(recup) : null,
+        };
+        if (initial) await api.put(`/mouvements/${initial.id}`, corps);
+        else await api.post(`/exercices/${exerciceId}/mouvements`, corps, { "Idempotency-Key": cleEnvoi.current });
+        onSaved();
+      } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
+    });
   }
   return (
     <Modal open title={initial ? "Modifier le mouvement" : "Nouveau mouvement"} onClose={onClose}>
@@ -1220,7 +1228,7 @@ function MouvementModal({ exId, exercices, lots, contrats, documents, comptes, c
         </label>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Annuler</Button>
-          <Button onClick={save} disabled={avance && documentId === "" && !fichier}>Enregistrer</Button>
+          <Button onClick={save} disabled={busy || (avance && documentId === "" && !fichier)}>{busy ? "Enregistrement…" : "Enregistrer"}</Button>
         </div>
       </div>
     </Modal>
@@ -1245,7 +1253,8 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
   const [libelle, setLibelle] = useState(initial?.libelle || "Virement");
   const [rep, setRep] = useState<Repartition | null>(null);
   const [parts, setParts] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
+  const { enCours: busy, lancer } = useEnvoi();
+  const cleEnvoi = useRef(nouvelleCle());
 
   useEffect(() => {
     setAppelId("");
@@ -1282,17 +1291,18 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
 
   async function save() {
     if (!rep) return;
-    setBusy(true);
-    try {
-      const crees = await api.post<Mouvement[]>("/paiements", {
-        proprietaire_id: Number(proprietaireId), date, montant: montantNum, libelle,
-        appel_id: appelId === "" ? null : Number(appelId),
-        repartition: rep.lots.map((l) => ({
-          lot_id: l.lot_id, montant: valeur(`${l.lot_id}-c`), montant_travaux: valeur(`${l.lot_id}-t`),
-        })),
-      });
-      onSaved(crees);
-    } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); } finally { setBusy(false); }
+    await lancer(async () => {
+      try {
+        const crees = await api.post<Mouvement[]>("/paiements", {
+          proprietaire_id: Number(proprietaireId), date, montant: montantNum, libelle,
+          appel_id: appelId === "" ? null : Number(appelId),
+          repartition: rep.lots.map((l) => ({
+            lot_id: l.lot_id, montant: valeur(`${l.lot_id}-c`), montant_travaux: valeur(`${l.lot_id}-t`),
+          })),
+        }, { "Idempotency-Key": cleEnvoi.current });
+        onSaved(crees);
+      } catch (e) { onError(e instanceof Error ? e.message : "Erreur"); }
+    });
   }
 
   return (
@@ -1381,7 +1391,7 @@ export function PaiementModal({ lots, initial, onClose, onSaved, onError }: {
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Annuler</Button>
-          <Button onClick={save} disabled={!juste || busy}>Enregistrer le paiement</Button>
+          <Button onClick={save} disabled={!juste || busy}>{busy ? "Enregistrement…" : "Enregistrer le paiement"}</Button>
         </div>
       </div>
     </Modal>
@@ -1406,6 +1416,8 @@ function EcheanciersModal({ exId, annee, partage, onClose, onError }: {
   const [resultat, setResultat] = useState<EcheancierResultat | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [renvoyer, setRenvoyer] = useState(false);
+  const cleEnvoi = useRef(nouvelleCle());
 
   useEffect(() => {
     api.get<EcheancierDestinataire[]>(`/echeanciers/destinataires?exercice_id=${exId}`)
@@ -1435,7 +1447,8 @@ function EcheanciersModal({ exId, annee, partage, onClose, onError }: {
     setBusy(true); setErr(""); setResultat(null);
     try {
       const r = await api.post<EcheancierResultat>("/echeanciers/envoyer",
-        { exercice_id: exId, lot_ids: [...choisis], joindre_situation: partage && joindre });
+        { exercice_id: exId, lot_ids: [...choisis], joindre_situation: partage && joindre, renvoyer },
+        { "Idempotency-Key": cleEnvoi.current });
       setResultat(r);
       setHistorique(await api.get<EcheancierEnvoi[]>(`/echeanciers/historique?exercice_id=${exId}`));
     } catch (e) {
@@ -1533,6 +1546,11 @@ function EcheanciersModal({ exId, annee, partage, onClose, onError }: {
             </div>
           </div>
         )}
+        <label className="flex items-start gap-2 text-sm text-slate-700">
+          <input type="checkbox" data-renvoyer-echeanciers checked={renvoyer}
+            onChange={(e) => setRenvoyer(e.target.checked)} />
+          Renvoyer quand même (sans cette case, un destinataire déjà servi aujourd'hui pour cet exercice est sauté)
+        </label>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <a className="text-xs font-medium text-indigo-600 hover:underline"
              href={`/api/echeanciers/pdf-groupe?exercice_id=${exId}`} target="_blank" rel="noreferrer">
@@ -1541,7 +1559,7 @@ function EcheanciersModal({ exId, annee, partage, onClose, onError }: {
           <div className="flex gap-2">
             <Button variant="secondary" onClick={onClose}>Fermer</Button>
             <Button onClick={envoyer} disabled={busy || choisis.size === 0}>
-              {busy ? "Envoi…" : `Envoyer à ${choisis.size} copropriétaire(s)`}
+              {busy ? "Enregistrement…" : `Envoyer à ${choisis.size} copropriétaire(s)`}
             </Button>
           </div>
         </div>
@@ -1550,6 +1568,7 @@ function EcheanciersModal({ exId, annee, partage, onClose, onError }: {
             {resultat.nb_envoyes} envoyé(s), {resultat.nb_erreurs} erreur(s)
             {resultat.postaux.length > 0 && ` — ${resultat.postaux.length} en voie postale : ${resultat.postaux.map((p) => p.nom).join(", ")}`}
             {resultat.sans_email.length > 0 && ` — sans adresse : ${resultat.sans_email.map((p) => p.nom).join(", ")}`}
+            {resultat.nb_deja_envoyes ? ` — ${resultat.nb_deja_envoyes} déjà envoyé(s) aujourd'hui : ${(resultat.deja_envoyes ?? []).map((p) => p.nom).join(", ")}` : ""}
             {resultat.nb_erreurs > 0 && (
               <ul className="mt-1 list-disc pl-4 text-xs">
                 {resultat.erreurs.map((e) => <li key={e.destinataire}>{e.destinataire} : {e.message}</li>)}

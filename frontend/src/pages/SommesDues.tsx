@@ -778,7 +778,7 @@ export default function SommesDues() {
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setCreditLigne(null)}>Annuler</Button>
               <Button onClick={imputerCredit} disabled={busy} data-bouton="confirmer-imputation-credit">
-                Imputer le crédit
+                {busy ? "Enregistrement…" : "Imputer le crédit"}
               </Button>
             </div>
           </div>
@@ -863,7 +863,7 @@ export default function SommesDues() {
             <Button disabled={busy || arrieresChargement || !!arrieresErreur || !arrieresApercu
                               || arrieresApercu.nb_crees === 0}
                     onClick={appelerArrieres} data-bouton="confirmer-arrieres">
-              Créer les appels
+              {busy ? "Enregistrement…" : "Créer les appels"}
             </Button>
           </div>
         </div>
@@ -891,7 +891,7 @@ export default function SommesDues() {
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setApercu(null)}>Annuler</Button>
               <Button disabled={busy || apercu.destinataires.length === 0} onClick={envoyer} data-bouton="envoyer-rappel">
-                Envoyer maintenant
+                {busy ? "Enregistrement…" : "Envoyer maintenant"}
               </Button>
             </div>
           </div>

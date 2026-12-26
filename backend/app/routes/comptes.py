@@ -25,7 +25,7 @@ from app.schemas import (
     RegularisationIn, RegularisationOut, ReclasserIn, EnsembleSolde,
 )
 from app.core import audit
-from app.services import appels_provisions, avances, cles, factures, regularisation, reprise
+from app.services import appels_provisions, avances, cles, factures, idempotence, regularisation, reprise
 from app.services.soldes import totaux_lot
 from app.services import ensembles
 
@@ -645,8 +645,12 @@ def _resume_mouvement(m) -> str:
 
 
 @router.post("/exercices/{exercice_id}/mouvements", response_model=MouvementOut)
-def create_mouvement(exercice_id: int, data: MouvementIn, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
+def create_mouvement(exercice_id: int, data: MouvementIn, request: Request,
+                     db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     copro = get_or_create_copro(db, user)
+    deja = idempotence.deja_repondu(db, copro.id, request, "mouvement")
+    if deja is not None:
+        return deja
     ex = get_exercice(db, exercice_id, copro)
     hors_banque = _controler_mouvement(db, copro, data)
     m = Mouvement(copropriete_id=ex.copropriete_id, exercice_id=ex.id, hors_banque=hors_banque,
@@ -655,7 +659,9 @@ def create_mouvement(exercice_id: int, data: MouvementIn, db: Session = Depends(
     db.add(m)
     db.commit()
     db.refresh(m)
-    return m
+    reponse = MouvementOut.model_validate(m).model_dump(mode="json")
+    idempotence.memoriser(db, copro.id, request, "mouvement", reponse)
+    return reponse
 
 
 @router.put("/mouvements/{mouvement_id}", response_model=MouvementOut)

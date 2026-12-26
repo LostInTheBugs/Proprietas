@@ -41,9 +41,10 @@ function migrerSessionLegacy(): Promise<void> {
   return migration;
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(method: string, path: string, body?: unknown,
+                          extra?: Record<string, string>): Promise<T> {
   await migrerSessionLegacy();
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...(extra ?? {}) };
   const legacy = localStorage.getItem(TOKEN_KEY);
   if (legacy) headers["Authorization"] = `Bearer ${legacy}`;
   let payload: BodyInit | undefined;
@@ -77,7 +78,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   get: <T>(path: string) => request<T>("GET", path),
-  post: <T>(path: string, body?: unknown) => request<T>("POST", path, body),
+  post: <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
+    request<T>("POST", path, body, headers),
   put: <T>(path: string, body?: unknown) => request<T>("PUT", path, body),
   patch: <T>(path: string, body?: unknown) => request<T>("PATCH", path, body),
   del: <T>(path: string) => request<T>("DELETE", path),

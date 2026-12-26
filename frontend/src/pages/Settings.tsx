@@ -14,6 +14,7 @@ import { EspaceStockageCard } from "../components/EspaceStockage";
 import { RessourcesCard } from "../components/Ressources";
 import { SupervisionCard } from "../components/Supervision";
 import { DriveCard } from "../components/Drive";
+import { nouvelleCle, useEnvoi } from "../useEnvoi";
 
 export default function Settings() {
   const { user: me, refresh } = useUser();
@@ -38,6 +39,9 @@ export default function Settings() {
   // Transfert interne compte du syndicat → compte du fonds de travaux (tâche 153, choix b).
   const [transfert, setTransfert] = useState({ date: new Date().toISOString().slice(0, 10), montant: "" });
   const [transfertMsg, setTransfertMsg] = useState("");
+  const transfertEnvoi = useEnvoi();
+  const [confirmationTransfert, setConfirmationTransfert] = useState<
+    { cle: string; montant: number; tresorerie: Tresorerie } | null>(null);
   // Invitation d'accès (e-mail ou courrier PDF) : résultat affiché au-dessus de la liste des comptes.
   const [invitation, setInvitation] = useState("");
   async function inviterParEmail(u: User) {
@@ -197,17 +201,33 @@ export default function Settings() {
     }
   }
 
-  async function enregistrerTransfert() {
+  async function ouvrirConfirmationTransfert() {
     setError(""); setTransfertMsg("");
     const montant = Number(transfert.montant.replace(",", "."));
     if (!(montant > 0)) { setError("Montant du transfert invalide."); return; }
     try {
-      const m = await api.post<{ montant: number }>("/copro/transfert-fonds-travaux", { date: transfert.date, montant });
-      setTransfertMsg(`Transfert de ${fmtEUR(m.montant)} enregistré vers le compte du fonds de travaux.`);
-      setTransfert({ date: new Date().toISOString().slice(0, 10), montant: "" });
+      const t = await api.get<Tresorerie>("/copro/tresorerie");
+      setConfirmationTransfert({ cle: nouvelleCle(), montant, tresorerie: t });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur");
     }
+  }
+
+  async function confirmerTransfert() {
+    if (!confirmationTransfert) return;
+    const { cle, montant } = confirmationTransfert;
+    setError(""); setTransfertMsg("");
+    await transfertEnvoi.lancer(async () => {
+      try {
+        const m = await api.post<{ montant: number }>("/copro/transfert-fonds-travaux",
+          { date: transfert.date, montant }, { "Idempotency-Key": cle });
+        setConfirmationTransfert(null);
+        setTransfertMsg(`Transfert de ${fmtEUR(m.montant)} enregistré vers le compte du fonds de travaux.`);
+        setTransfert({ date: new Date().toISOString().slice(0, 10), montant: "" });
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Erreur");
+      }
+    });
   }
 
   async function saveTransparence() {
@@ -627,7 +647,7 @@ export default function Settings() {
                 <Input label="Date" type="date" value={transfert.date} onChange={(e) => setTransfert({ ...transfert, date: e.target.value })} />
                 <Input label="Montant (€)" type="number" step="0.01" value={transfert.montant} onChange={(e) => setTransfert({ ...transfert, montant: e.target.value })} />
                 <div className="flex items-end">
-                  <Button onClick={enregistrerTransfert} disabled={!transfert.montant}>Enregistrer le transfert</Button>
+                  <Button onClick={ouvrirConfirmationTransfert} disabled={!transfert.montant}>Enregistrer le transfert</Button>
                 </div>
               </div>
               {transfertMsg && <p className="text-xs text-emerald-700">{transfertMsg}</p>}
@@ -966,6 +986,49 @@ export default function Settings() {
       <ComptesBloquesCard />
       </>)}
 
+      {confirmationTransfert && (
+        <Modal open title="Confirmer le transfert vers le fonds de travaux"
+               onClose={() => setConfirmationTransfert(null)}>
+          <div className="space-y-4 text-sm" data-modale="transfert">
+            <p className="text-slate-600">
+              Virement interne de <b className="tabular-nums">{fmtEUR(confirmationTransfert.montant)}</b> du compte
+              du syndicat vers le compte du fonds de travaux, le {fmtDate(transfert.date)}. Aucun compte de
+              copropriétaire n'est touché.
+            </p>
+            <table className="w-full text-sm" data-soldes-transfert>
+              <thead>
+                <tr className="border-b border-slate-100 text-left text-xs uppercase tracking-wide text-slate-500">
+                  <th className="py-1.5 font-medium">Compte</th>
+                  <th className="py-1.5 text-right font-medium">Solde avant</th>
+                  <th className="py-1.5 text-right font-medium">Solde après</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="border-b border-slate-50" data-compte="syndicat">
+                  <td className="py-1.5 text-slate-700">Compte du syndicat</td>
+                  <td className="py-1.5 text-right tabular-nums">{fmtEUR(confirmationTransfert.tresorerie.solde_compte)}</td>
+                  <td className="py-1.5 text-right tabular-nums font-medium">
+                    {fmtEUR(confirmationTransfert.tresorerie.solde_compte - confirmationTransfert.montant)}
+                  </td>
+                </tr>
+                <tr data-compte="fonds-travaux">
+                  <td className="py-1.5 text-slate-700">Compte du fonds de travaux</td>
+                  <td className="py-1.5 text-right tabular-nums">{fmtEUR(confirmationTransfert.tresorerie.fonds_travaux_solde)}</td>
+                  <td className="py-1.5 text-right tabular-nums font-medium">
+                    {fmtEUR(confirmationTransfert.tresorerie.fonds_travaux_solde + confirmationTransfert.montant)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setConfirmationTransfert(null)}>Annuler</Button>
+              <Button onClick={confirmerTransfert} disabled={transfertEnvoi.enCours}>
+                {transfertEnvoi.enCours ? "Enregistrement…" : "Confirmer le transfert"}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {modal && (
         <UserModal
           item={modal.user}

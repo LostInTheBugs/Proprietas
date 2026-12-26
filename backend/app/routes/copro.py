@@ -9,7 +9,7 @@ from app.models.mouvement import Mouvement
 from app.schemas import CoproOut, CoproUpdate, MouvementOut, TransfertFondsTravauxIn, TresorerieOut
 from app.services.two_factor import politique_defaut
 from app.services import dossiers as dossiers_service
-from app.services import comptes_bancaires
+from app.services import comptes_bancaires, idempotence
 from app.services import reprise
 from app.core.money import D, arrondi, somme
 from app.models.exercice import Exercice
@@ -185,6 +185,9 @@ def transfert_fonds_travaux(
     copropriétaires (aucun lot, aucun appel) ni à la régularisation des charges.
     """
     copro = get_or_create_copro(db, user)
+    deja = idempotence.deja_repondu(db, copro.id, request, "transfert")
+    if deja is not None:
+        return deja
     if data.montant is None or data.montant <= 0:
         raise HTTPException(422, "Le montant du transfert doit être positif.")
     ex = None
@@ -209,4 +212,6 @@ def transfert_fonds_travaux(
                       detail=f"Transfert #{m.id} : {m.montant} € du compte du syndicat vers le compte du fonds de travaux")
     db.commit()
     db.refresh(m)
-    return m
+    reponse = MouvementOut.model_validate(m).model_dump(mode="json")
+    idempotence.memoriser(db, copro.id, request, "transfert", reponse)
+    return reponse
