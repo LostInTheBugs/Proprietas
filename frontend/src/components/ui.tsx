@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { ErrorBoundary } from "./ErrorBoundary";
 
 export function Button({
   children,
@@ -78,7 +79,9 @@ export function Card({
           {action}
         </div>
       )}
-      <div className="p-5">{children}</div>
+      <div className="p-5">
+        <ErrorBoundary>{children}</ErrorBoundary>
+      </div>
     </div>
   );
 }

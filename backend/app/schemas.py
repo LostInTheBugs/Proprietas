@@ -287,6 +287,17 @@ class CoproOut(BaseModel):
     def _taux_none(cls, v):
         """Colonne ajoutée par ALTER TABLE : NULL sur les lignes existantes."""
         return 0.0 if v is None else v
+
+    @field_validator("compte_bancaire_separe", "compte_syndicat_titulaire", "compte_syndicat_banque",
+                     "compte_syndicat_bic", "fonds_travaux_titulaire", "fonds_travaux_banque",
+                     "fonds_travaux_iban", "fonds_travaux_bic", "fonds_travaux_type",
+                     "fonds_travaux_versement", "fonds_travaux_compte", mode="before")
+    @classmethod
+    def _textes_bancaires_jamais_none(cls, v):
+        """Colonnes de la migration b153c0f1a2d3 (NULLABLE, sans server_default) : NULL sur les
+        lignes existantes — ne jamais renvoyer None (ResponseValidationError → 500 sur /api/copro).
+        Lecture tolérante ; l'écriture reste stricte (PUT /api/copro : IBAN clé mod 97, BIC, 422)."""
+        return "" if v is None else v
     totp_policy: str = "off"  # double authentification : off | syndic | all
 
     @field_validator("totp_policy", mode="before")
@@ -414,6 +425,16 @@ class TresorerieOut(BaseModel):
     fonds_travaux_type_label: str = ""
     fonds_travaux_versement: str = ""
     compte_bancaire_modifie_le: Optional[datetime] = None
+
+    @field_validator("compte_bancaire_separe", "compte_syndicat_titulaire", "compte_syndicat_banque",
+                     "compte_syndicat_bic", "fonds_travaux_titulaire", "fonds_travaux_banque",
+                     "fonds_travaux_iban", "fonds_travaux_bic", "fonds_travaux_type",
+                     "fonds_travaux_type_label", "fonds_travaux_versement", "fonds_travaux_compte",
+                     mode="before")
+    @classmethod
+    def _textes_bancaires_jamais_none(cls, v):
+        """Même garde que CoproOut : une valeur NULL ne doit jamais produire un 500 de lecture."""
+        return "" if v is None else v
 
 
 # ---------- Profil (auto-édition du copropriétaire) ----------
