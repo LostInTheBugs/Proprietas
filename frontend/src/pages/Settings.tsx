@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { api } from "../api";
 import { useUser } from "../auth";
 import type { Copro, Lot, Tresorerie, User } from "../types";
@@ -38,6 +38,7 @@ export default function Settings() {
   // Transfert interne compte du syndicat → compte du fonds de travaux (tâche 153, choix b).
   const [transfert, setTransfert] = useState({ date: new Date().toISOString().slice(0, 10), montant: "" });
   const [transfertMsg, setTransfertMsg] = useState("");
+  const [transfertAnnee, setTransfertAnnee] = useState<number | null>(null);
   // Invitation d'accès (e-mail ou courrier PDF) : résultat affiché au-dessus de la liste des comptes.
   const [invitation, setInvitation] = useState("");
   async function inviterParEmail(u: User) {
@@ -198,7 +199,7 @@ export default function Settings() {
   }
 
   async function enregistrerTransfert() {
-    setError(""); setTransfertMsg("");
+    setError(""); setTransfertMsg(""); setTransfertAnnee(null);
     const montant = Number(transfert.montant.replace(",", "."));
     if (!(montant > 0)) { setError("Montant du transfert invalide."); return; }
     try {
@@ -206,7 +207,10 @@ export default function Settings() {
       setTransfertMsg(`Transfert de ${fmtEUR(m.montant)} enregistré vers le compte du fonds de travaux.`);
       setTransfert({ date: new Date().toISOString().slice(0, 10), montant: "" });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Erreur");
+      const message = e instanceof Error ? e.message : "Erreur";
+      setError(message);
+      const annee = message.match(/Créez l'exercice (\d{4})/);
+      setTransfertAnnee(annee ? Number(annee[1]) : null);
     }
   }
 
@@ -631,6 +635,14 @@ export default function Settings() {
                 </div>
               </div>
               {transfertMsg && <p className="text-xs text-emerald-700">{transfertMsg}</p>}
+              {transfertAnnee !== null && (
+                <p className="text-xs text-rose-700">
+                  {error}{" "}
+                  <Link className="font-medium underline" to={`/comptes?nouvel-exercice=${transfertAnnee}`}>
+                    Créer l'exercice {transfertAnnee}
+                  </Link>
+                </p>
+              )}
             </div>
           )}
         </div>

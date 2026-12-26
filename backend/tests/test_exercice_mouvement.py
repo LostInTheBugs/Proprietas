@@ -43,9 +43,13 @@ def _liste(client, token, ex_id):
 
 def test_changer_l_exercice_en_modifiant(client, db, copro_a, syndic_a, token_a):
     ex = _exercices(client, token_a)
-    m = _mouvement(client, token_a, ex[Y], f"{Y - 1}-12-15")
+    m = _mouvement(client, token_a, ex[Y], f"{Y}-12-15")
     corps = {k: m[k] for k in ("date", "libelle", "type", "categorie", "montant")}
+    # La date doit rester dans l'année de l'exercice : déplacer sans changer la date est refusé.
     r = client.put(f"/api/mouvements/{m['id']}", json={**corps, "exercice_id": ex[Y - 1]}, headers=auth(token_a))
+    assert r.status_code == 422 and "n'appartient pas à l'exercice" in r.json()["detail"]
+    r = client.put(f"/api/mouvements/{m['id']}", json={**corps, "date": f"{Y - 1}-12-15",
+                                                       "exercice_id": ex[Y - 1]}, headers=auth(token_a))
     assert r.status_code == 200, r.text
     assert r.json()["exercice_id"] == ex[Y - 1]
     assert _liste(client, token_a, ex[Y]) == [] and len(_liste(client, token_a, ex[Y - 1])) == 1
@@ -72,13 +76,18 @@ def test_exercice_d_une_autre_copropriete_refuse(client, db, copro_a, copro_b, s
 
 def test_reclasser_simulation_puis_deplacement(client, db, copro_a, syndic_a, token_a):
     ex = _exercices(client, token_a)
-    a = _mouvement(client, token_a, ex[Y], f"{Y - 1}-11-03")
-    b = _mouvement(client, token_a, ex[Y], f"{Y - 1}-12-20", type="encaissement", categorie="charges")
+    # Données déjà en base dans le mauvais exercice (l'API refuse désormais de les y créer).
+    a = Mouvement(copropriete_id=copro_a.id, exercice_id=ex[Y], date=date(Y - 1, 11, 3),
+                  libelle="Facture EDF", type="depense", categorie="energie", montant=100)
+    b = Mouvement(copropriete_id=copro_a.id, exercice_id=ex[Y], date=date(Y - 1, 12, 20),
+                  libelle="Facture EDF", type="encaissement", categorie="charges", montant=100)
+    db.add_all([a, b])
+    db.commit()
     _mouvement(client, token_a, ex[Y], f"{Y}-01-10")
     url = f"/api/exercices/{ex[Y]}/mouvements/reclasser"
     r = client.post(url, json={"simuler": True}, headers=auth(token_a))
     assert r.status_code == 200, r.text
-    assert sorted(x["id"] for x in r.json()["mouvements"]) == sorted([a["id"], b["id"]])
+    assert sorted(x["id"] for x in r.json()["mouvements"]) == sorted([a.id, b.id])
     assert all(x["vers"] == Y - 1 for x in r.json()["mouvements"])
     assert len(_liste(client, token_a, ex[Y])) == 3
     r = client.post(url, json={"simuler": False}, headers=auth(token_a))
@@ -89,24 +98,32 @@ def test_reclasser_simulation_puis_deplacement(client, db, copro_a, syndic_a, to
 
 def test_reclasser_cree_l_exercice_manquant(client, db, copro_a, syndic_a, token_a):
     ex_id = client.post("/api/exercices", json={"annee": Y}, headers=auth(token_a)).json()["id"]
-    _mouvement(client, token_a, ex_id, f"{Y - 2}-06-01")
+    m = Mouvement(copropriete_id=copro_a.id, exercice_id=ex_id, date=date(Y + 1, 6, 1),
+                  libelle="Facture EDF", type="depense", categorie="energie", montant=100)
+    db.add(m)
+    db.commit()
     r = client.post(f"/api/exercices/{ex_id}/mouvements/reclasser", json={"simuler": False}, headers=auth(token_a))
     assert r.status_code == 200, r.text
-    nouveau = db.query(Exercice).filter(Exercice.annee == Y - 2).one()
-    assert nouveau.cloture is True
-    assert db.query(Mouvement).one().exercice_id == nouveau.id
+    nouveau = db.query(Exercice).filter(Exercice.annee == Y + 1).one()
+    assert nouveau.cloture is False
+    db.expire_all()
+    assert db.get(Mouvement, m.id).exercice_id == nouveau.id
 
 
 def test_depense_d_un_exercice_regularise_bloquee(client, db, copro_a, syndic_a, token_a):
     ex = _exercices(client, token_a)
-    m = _mouvement(client, token_a, ex[Y], f"{Y - 1}-12-15")
+    m = Mouvement(copropriete_id=copro_a.id, exercice_id=ex[Y], date=date(Y - 1, 12, 15),
+                  libelle="Facture EDF", type="depense", categorie="energie", montant=100)
+    db.add(m)
+    db.commit()
     # Les charges de Y-1 sont déjà régularisées : y faire entrer une dépense fausserait la régularisation.
     db.add(AppelFonds(exercice_id=ex[Y - 1], regularisation_de_id=ex[Y - 1], libelle=f"Régularisation des charges {Y - 1}",
                       date_emission=date(Y, 3, 1), date_echeance=date(Y, 3, 31), montant_total=0))
     db.commit()
-    corps = {k: m[k] for k in ("date", "libelle", "type", "categorie", "montant")} | {"exercice_id": ex[Y - 1]}
-    r = client.put(f"/api/mouvements/{m['id']}", json=corps, headers=auth(token_a))
+    corps = {"date": f"{Y - 1}-12-15", "libelle": "Facture EDF", "type": "depense",
+             "categorie": "energie", "montant": 100, "exercice_id": ex[Y - 1]}
+    r = client.put(f"/api/mouvements/{m.id}", json=corps, headers=auth(token_a))
     assert r.status_code == 422 and "régularisées" in r.json()["detail"]
     r = client.post(f"/api/exercices/{ex[Y]}/mouvements/reclasser", json={"simuler": False}, headers=auth(token_a))
     assert r.status_code == 422
-    assert _liste(client, token_a, ex[Y])[0]["id"] == m["id"]
+    assert _liste(client, token_a, ex[Y])[0]["id"] == m.id

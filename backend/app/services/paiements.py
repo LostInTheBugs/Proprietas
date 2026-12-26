@@ -21,6 +21,7 @@ from app.models.exercice import Exercice
 from app.models.lot import Lot
 from app.models.mouvement import Mouvement
 from app.services import ensembles, recouvrement
+from app.services.exercices import exiger_date_dans_exercice, exiger_ouvert
 
 
 def lots_du_proprietaire(db: Session, copro, proprietaire_id: int) -> list[Lot]:
@@ -123,6 +124,7 @@ def _exercice(db: Session, copro_id: int, annee: int) -> Exercice:
         ex = Exercice(copropriete_id=copro_id, annee=annee, cloture=annee < date.today().year)
         db.add(ex)
         db.flush()
+    exiger_ouvert(ex)
     return ex
 
 
@@ -156,6 +158,7 @@ def enregistrer(db: Session, copro, proprietaire_id: int, jour: date, montant: D
         if not concerne:
             raise HTTPException(422, "Cet appel ne concerne aucun lot de ce copropriétaire : lettrage refusé.")
     ex = _exercice(db, copro.id, jour.year)
+    exiger_date_dans_exercice(ex, jour)
     libelle = (libelle or "").strip() or "Paiement"
     crees = []
     for p in parts:

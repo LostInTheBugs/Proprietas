@@ -28,6 +28,7 @@ export default function Comptes() {
   const [cles] = useCles();                                // clés de répartition (charges spéciales)
   const nomCle = (id?: number | null) => cles.find((c) => c.id === id)?.nom;
   const [modal, setModal] = useState<null | "exercice" | "budget" | "appel" | "mouvement" | "paiement" | "echeanciers">(null);
+  const [anneeNouvelExercice, setAnneeNouvelExercice] = useState<number | undefined>(undefined);
   const [copro, setCopro] = useState<Copro | null>(null);
   const [situation, setSituation] = useState<SituationGenerale | null>(null);
   const [mouvementEdite, setMouvementEdite] = useState<Mouvement | null>(null);
@@ -46,8 +47,13 @@ export default function Comptes() {
         const choisi = list.find((e) => e.id === demande) ?? list.find((e) => !e.cloture) ?? list[0];
         setExId(choisi.id);
       }
+      const nouveau = params.get("nouvel-exercice");
+      if (isSyndic && nouveau && /^\d{4}$/.test(nouveau)) {
+        setAnneeNouvelExercice(Number(nouveau));
+        setModal("exercice");
+      }
     }).catch(() => {});
-  }, [params]);
+  }, [params, isSyndic]);
 
   useEffect(() => {
     api.get<Copro>("/copro").then(setCopro).catch(() => {});
@@ -459,7 +465,7 @@ export default function Comptes() {
       )}
 
       {modal === "exercice" && (
-        <ExerciceModal onClose={() => setModal(null)} onSaved={(id) => { setModal(null); refresh(); setExId(id); }} onError={setError} />
+        <ExerciceModal anneeInitiale={anneeNouvelExercice} onClose={() => { setModal(null); setAnneeNouvelExercice(undefined); }} onSaved={(id) => { setModal(null); setAnneeNouvelExercice(undefined); refresh(); setExId(id); }} onError={setError} />
       )}
       {modal === "budget" && exId && (
         <BudgetModal exId={exId} cles={cles} onClose={() => setModal(null)} onSaved={() => { setModal(null); refresh(); }} onError={setError} />
@@ -687,8 +693,8 @@ function RegularisationPanel({ exId, onError, onCreated }: {
   );
 }
 
-function ExerciceModal({ onClose, onSaved, onError }: { onClose: () => void; onSaved: (id: number) => void; onError: (e: string) => void }) {
-  const [annee, setAnnee] = useState(String(new Date().getFullYear()));
+function ExerciceModal({ anneeInitiale, onClose, onSaved, onError }: { anneeInitiale?: number; onClose: () => void; onSaved: (id: number) => void; onError: (e: string) => void }) {
+  const [annee, setAnnee] = useState(String(anneeInitiale ?? new Date().getFullYear()));
   async function save() {
     try {
       const ex = await api.post<Exercice>("/exercices", { annee: Number(annee) });

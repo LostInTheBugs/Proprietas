@@ -28,6 +28,7 @@ from app.core import audit
 from app.services import appels_provisions, avances, cles, factures, regularisation, reprise
 from app.services.soldes import totaux_lot
 from app.services import ensembles
+from app.services.exercices import exiger_date_dans_exercice, exiger_ouvert
 
 router = APIRouter(prefix="/api", tags=["comptes"])
 
@@ -231,6 +232,8 @@ def list_appels(exercice_id: int, db: Session = Depends(get_db), user: User = De
 def create_appel(exercice_id: int, data: AppelIn, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     copro = get_or_create_copro(db, user)
     ex = get_exercice(db, exercice_id, copro)
+    exiger_ouvert(ex)
+    exiger_date_dans_exercice(ex, data.date_emission, provisions=(data.nature or "provisions") == "provisions")
     lots = db.query(Lot).filter(Lot.copropriete_id == ex.copropriete_id).all()
     if not lots:
         raise HTTPException(400, "Créez d'abord des lots avec des tantièmes")
@@ -371,9 +374,7 @@ def delete_appel(appel_id: int, request: Request, db: Session = Depends(get_db),
     if mouvements:
         raise HTTPException(422, f"Impossible de supprimer l'appel « {appel.libelle} » : {mouvements} mouvement(s) "
                                  "y sont rattachés. Supprimez-les ou détachez-les d'abord.")
-    if ex is not None and (ex.cloture or ex.comptes_approuves_le is not None):
-        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
-        raise HTTPException(422, f"Impossible de supprimer un appel de l'exercice {ex.annee} : l'exercice est {etat}.")
+    exiger_ouvert(ex)
     detail = (f"Exercice {ex.annee if ex else '?'} — « {appel.libelle} », total {_eur(appel.montant_total)} €, "
               f"{len(appel.parts)} part(s)")
     # Appel d'arriérés supprimé : la ligne du plan de règlement redevient « non appelée ».
@@ -395,9 +396,7 @@ def _controler_appel_modifiable(db: Session, appel: AppelFonds, ex: Exercice) ->
     if (appel.nature or "provisions") == "arrieres":
         raise HTTPException(422, "Appel d'arriérés constatés en AG : ses montants viennent du plan de règlement "
                                  "et ne se modifient pas ici (le supprimer libère la ligne du plan).")
-    if ex.cloture or ex.comptes_approuves_le is not None:
-        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
-        raise HTTPException(422, f"Impossible de modifier un appel de l'exercice {ex.annee} : l'exercice est {etat}.")
+    exiger_ouvert(ex)
     encaissements, _ = _etat_mouvements(db, appel.id)
     if encaissements:
         raise HTTPException(422, f"Impossible de modifier l'appel « {appel.libelle} » : {encaissements} "
@@ -413,6 +412,7 @@ def update_appel(appel_id: int, data: AppelModifIn, request: Request, db: Sessio
     appel = get_owned_via(db, AppelFonds, Exercice, appel_id, copro, "exercice_id", label="Appel")
     ex = db.get(Exercice, appel.exercice_id)
     _controler_appel_modifiable(db, appel, ex)
+    exiger_date_dans_exercice(ex, data.date_emission, provisions=(appel.nature or "provisions") == "provisions")
     if data.montant_total is None or data.montant_total <= 0:
         raise HTTPException(422, "Le montant d'un appel de fonds doit être positif (un trop-perçu se rend par la "
                                  "régularisation des charges).")
@@ -482,9 +482,7 @@ def update_appel(appel_id: int, data: AppelModifIn, request: Request, db: Sessio
 
 
 def _controler_regeneration(db: Session, ex: Exercice) -> list[AppelFonds]:
-    if ex.cloture or ex.comptes_approuves_le is not None:
-        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
-        raise HTTPException(422, f"Impossible de régénérer les appels de l'exercice {ex.annee} : l'exercice est {etat}.")
+    exiger_ouvert(ex)
     appels = db.query(AppelFonds).filter(AppelFonds.exercice_id == ex.id).order_by(AppelFonds.id).all()
     autres = [a for a in appels if a.reprise_etat_id is not None or a.regularisation_de_id is not None
               or (a.nature or "provisions") != "provisions" or a.cle_id is not None]
@@ -648,6 +646,8 @@ def _resume_mouvement(m) -> str:
 def create_mouvement(exercice_id: int, data: MouvementIn, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     copro = get_or_create_copro(db, user)
     ex = get_exercice(db, exercice_id, copro)
+    exiger_ouvert(ex)
+    exiger_date_dans_exercice(ex, data.date)
     hors_banque = _controler_mouvement(db, copro, data)
     m = Mouvement(copropriete_id=ex.copropriete_id, exercice_id=ex.id, hors_banque=hors_banque,
                   **data.model_dump(exclude={"exercice_id", "echeance"}),
@@ -664,19 +664,23 @@ def update_mouvement(mouvement_id: int, data: MouvementIn, request: Request, db:
     """Correction d'un mouvement, y compris son exercice ; avant et après au journal d'audit."""
     copro = get_or_create_copro(db, user)
     m = get_owned(db, Mouvement, mouvement_id, copro, label="Mouvement")
+    source = db.get(Exercice, m.exercice_id)
+    exiger_ouvert(source)
     hors_banque = _controler_mouvement(db, copro, data, m)
     avant = _resume_mouvement(m)
     deplacement = ""
+    cible = source
     if data.exercice_id is not None and data.exercice_id != m.exercice_id:
         cible = db.query(Exercice).filter(Exercice.id == data.exercice_id,
                                           Exercice.copropriete_id == copro.id).first()
         if cible is None:
             raise HTTPException(422, "Cet exercice n'appartient pas à la copropriété.")
-        source = db.get(Exercice, m.exercice_id)
+        exiger_ouvert(cible)
         if data.type == "depense" or m.type == "depense":
             _controler_regularisation(db, (source, cible))
         deplacement = f", exercice {source.annee} → {cible.annee}"
         m.exercice_id = cible.id
+    exiger_date_dans_exercice(cible, data.date)
     for champ, valeur in data.model_dump(exclude={"exercice_id"}).items():
         setattr(m, champ, valeur)
     m.hors_banque = hors_banque
@@ -705,6 +709,7 @@ def reclasser_mouvements(exercice_id: int, data: ReclasserIn, request: Request, 
     """Déplace vers l'exercice de leur année les mouvements datés d'une autre année que l'exercice."""
     copro = get_or_create_copro(db, user)
     ex = get_exercice(db, exercice_id, copro)
+    exiger_ouvert(ex)
     hors = (db.query(Mouvement).filter(Mouvement.exercice_id == ex.id).order_by(Mouvement.date, Mouvement.id).all())
     hors = [m for m in hors if m.date.year != ex.annee]
     liste = [{"id": m.id, "date": m.date, "libelle": m.libelle, "type": m.type, "montant": float(m.montant or 0),
@@ -716,8 +721,11 @@ def reclasser_mouvements(exercice_id: int, data: ReclasserIn, request: Request, 
         cible = db.query(Exercice).filter(Exercice.copropriete_id == copro.id, Exercice.annee == annee).first()
         if cible is None:
             cible = Exercice(copropriete_id=copro.id, annee=annee, cloture=annee < date.today().year)
+            exiger_ouvert(cible)
             db.add(cible)
             db.flush()
+        else:
+            exiger_ouvert(cible)
         cibles[annee] = cible
     for m in hors:
         if m.type == "depense":
@@ -746,6 +754,8 @@ def modifier_mouvements_groupe(data: MouvementsGroupeIn, request: Request, db: S
     mouvements = db.query(Mouvement).filter(Mouvement.id.in_(ids), Mouvement.copropriete_id == copro.id).all()
     if len(mouvements) != len(ids):
         raise HTTPException(422, "Certains mouvements n'appartiennent pas à la copropriété.")
+    for m in mouvements:
+        exiger_ouvert(db.get(Exercice, m.exercice_id))
     if champs & {"type", "categorie"} and any(m.avance_par_id is not None or m.a_payer for m in mouvements):
         raise HTTPException(422, "Avances, remboursements, déductions et factures à payer : leur type et leur "
                                  "catégorie se modifient un par un.")
@@ -762,6 +772,9 @@ def modifier_mouvements_groupe(data: MouvementsGroupeIn, request: Request, db: S
                                           Exercice.copropriete_id == copro.id).first()
         if cible is None:
             raise HTTPException(422, "Cet exercice n'appartient pas à la copropriété.")
+        exiger_ouvert(cible)
+        for m in mouvements:
+            exiger_date_dans_exercice(cible, m.date)
         for m in mouvements:
             nouveau_type = data.type if "type" in champs else m.type
             if m.exercice_id != cible.id and "depense" in (m.type, nouveau_type):
@@ -788,6 +801,7 @@ def modifier_mouvements_groupe(data: MouvementsGroupeIn, request: Request, db: S
 def delete_mouvement(mouvement_id: int, db: Session = Depends(get_db), user: User = Depends(require_syndic)):
     copro = get_or_create_copro(db, user)
     m = get_owned(db, Mouvement, mouvement_id, copro, label="Mouvement")
+    exiger_ouvert(db.get(Exercice, m.exercice_id))
     avances.controler_suppression(db, copro, m)
     db.delete(m)
     db.commit()
@@ -963,6 +977,7 @@ def payer_facture(mouvement_id: int, data: PayerIn, request: Request, db: Sessio
     """Marque payée une facture à payer : par la copropriété à la date donnée, ou par une personne (avance)."""
     copro = get_or_create_copro(db, user)
     m = get_owned(db, Mouvement, mouvement_id, copro, label="Mouvement")
+    exiger_ouvert(db.get(Exercice, m.exercice_id))
     factures.payer(db, copro, m, data.date, data.avance_par_id, user, request)
     db.commit()
     db.refresh(m)

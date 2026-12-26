@@ -46,6 +46,10 @@ def test_taux_par_defaut_de_la_categorie(client, db, copro_a, syndic_a, token_a)
 
 def test_taux_modifie_sur_une_depense(client, db, copro_a, syndic_a, token_a):
     ex, l1, l2 = _exercice(db, copro_a)
+    # Correction d'une dépense : elle se fait pendant l'exercice, avant l'approbation des comptes
+    # (l'API refuse désormais de modifier un mouvement d'un exercice clôturé ou approuvé).
+    ex.cloture, ex.comptes_approuves_le = False, None
+    db.commit()
     m = db.query(Mouvement).filter(Mouvement.libelle == "Entretien").one()
     corps = {"date": m.date.isoformat(), "libelle": m.libelle, "type": "depense", "categorie": "charges",
              "montant": 700, "recuperable_pct": 75}
