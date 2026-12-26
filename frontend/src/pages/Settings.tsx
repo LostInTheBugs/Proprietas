@@ -4,6 +4,7 @@ import { api } from "../api";
 import { useUser } from "../auth";
 import type { Copro, Lot, Tresorerie, User } from "../types";
 import { fmtDate, fmtEUR } from "../types";
+import { ibanNonConforme } from "../iban";
 import { Button, Card, Input, Modal, Select, Badge } from "../components/ui";
 import { applyTheme, getStoredTheme, normalizeTheme, type Theme } from "../theme";
 import { InstanceAdminsCard, UpdatesCard } from "../components/Updates";
@@ -32,6 +33,8 @@ export default function Settings() {
   const [adminInstance, setAdminInstance] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
+  // Chargement de la copropriété (GET /copro) : erreur affichée au lieu d'une page blanche.
+  const [erreurChargement, setErreurChargement] = useState("");
   // Transfert interne compte du syndicat → compte du fonds de travaux (tâche 153, choix b).
   const [transfert, setTransfert] = useState({ date: new Date().toISOString().slice(0, 10), montant: "" });
   const [transfertMsg, setTransfertMsg] = useState("");
@@ -133,7 +136,7 @@ export default function Settings() {
       if (c.relance_auto) {
         api.get<{ prochaine: string | null }>("/relances/prochaine").then((r) => setProchaineDate(r.prochaine ? new Date(r.prochaine).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : null)).catch(() => {});
       }
-    }).catch(() => {});
+    }).catch((e) => setErreurChargement(e instanceof Error ? e.message : "erreur serveur"));
   }, []);
 
   // Comptes utilisateurs : chargés seulement pour le syndic (l'API refuse les
@@ -175,7 +178,7 @@ export default function Settings() {
         fonds_travaux_taux_pct: copro.fonds_travaux_taux_pct,
         fonds_travaux_depuis: copro.fonds_travaux_depuis,
         fonds_travaux_compte: copro.fonds_travaux_compte,
-        compte_bancaire_separe: copro.compte_bancaire_separe,
+        compte_bancaire_separe: copro.compte_bancaire_separe ?? "",
         compte_syndicat_titulaire: copro.compte_syndicat_titulaire ?? "",
         compte_syndicat_banque: copro.compte_syndicat_banque ?? "",
         compte_syndicat_bic: copro.compte_syndicat_bic ?? "",
@@ -311,7 +314,20 @@ export default function Settings() {
     }
   }
 
-  if (!copro) return null;
+  if (!copro) {
+    return (
+      <div className="max-w-2xl space-y-6">
+        <div>
+          <h1 className="text-xl font-bold text-slate-800">Réglages</h1>
+        </div>
+        <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+          {erreurChargement
+            ? `Impossible de charger les réglages : ${erreurChargement}`
+            : "Chargement des réglages…"}
+        </p>
+      </div>
+    );
+  }
 
   // Onglets : la page devenait trop longue. L'onglet choisi est dans l'adresse (?onglet=…).
   const onglets: [string, string][] = [
@@ -540,9 +556,14 @@ export default function Settings() {
               <Input label="Banque" value={copro.compte_syndicat_banque ?? ""} onChange={(e) => setCopro({ ...copro, compte_syndicat_banque: e.target.value })} />
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Input label="IBAN" value={copro.compte_bancaire_separe} onChange={(e) => setCopro({ ...copro, compte_bancaire_separe: e.target.value })} placeholder="FR76 3000 …" />
+              <Input label="IBAN" value={copro.compte_bancaire_separe ?? ""} onChange={(e) => setCopro({ ...copro, compte_bancaire_separe: e.target.value })} placeholder="FR76 3000 …" />
               <Input label="BIC" value={copro.compte_syndicat_bic ?? ""} onChange={(e) => setCopro({ ...copro, compte_syndicat_bic: e.target.value })} placeholder="BNPAFRPP" />
             </div>
+            {ibanNonConforme(copro.compte_bancaire_separe) && (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                IBAN existant non conforme, à corriger.
+              </p>
+            )}
           </div>
           <div className="space-y-3 border-t border-slate-100 pt-3">
             <h4 className="text-sm font-semibold text-slate-700">Compte du fonds de travaux</h4>
@@ -554,6 +575,11 @@ export default function Settings() {
               <Input label="IBAN" value={copro.fonds_travaux_iban ?? ""} onChange={(e) => setCopro({ ...copro, fonds_travaux_iban: e.target.value })} placeholder="FR76 3000 …" />
               <Input label="BIC" value={copro.fonds_travaux_bic ?? ""} onChange={(e) => setCopro({ ...copro, fonds_travaux_bic: e.target.value })} placeholder="BNPAFRPP" />
             </div>
+            {ibanNonConforme(copro.fonds_travaux_iban) && (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                IBAN existant non conforme, à corriger.
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <Select label="Type de compte" value={copro.fonds_travaux_type ?? ""} onChange={(e) => setCopro({ ...copro, fonds_travaux_type: e.target.value })}>
                 <option value="">Non renseigné</option>
