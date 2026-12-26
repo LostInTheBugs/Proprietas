@@ -97,12 +97,26 @@ def test_une_part_nulle_n_est_pas_enregistree(client, db, copro_a, syndic_a, tok
     assert db.query(Mouvement).count() == 1
 
 
-def test_exercice_cree_s_il_manque(client, db, copro_a, syndic_a, token_a):
+def test_exercice_annee_passee_cree_clos_et_refuse(client, db, copro_a, syndic_a, token_a):
     martin, _, l1, _, _ = _situation(db, copro_a)
     corps = {"proprietaire_id": martin.id, "date": f"{Y - 1}-12-30", "montant": 10, "libelle": "Virement",
              "repartition": [{"lot_id": l1.id, "montant": 10}]}
-    assert client.post("/api/paiements", json=corps, headers=auth(token_a)).status_code == 200
-    assert db.query(Mouvement).one().exercice.annee == Y - 1
+    r = client.post("/api/paiements", json=corps, headers=auth(token_a))
+    assert r.status_code == 422 and "clôturé" in r.json()["detail"]
+    db.expire_all()
+    assert db.query(Mouvement).count() == 0
+
+
+def test_exercice_cree_s_il_manque_pour_l_annee_en_cours(client, db, copro_b, syndic_b, token_b):
+    proprio = _make_membre(db, "nouveau159@test.fr", copro_b)
+    lot = Lot(copropriete_id=copro_b.id, numero="1", tantiemes=1000, proprietaire_id=proprio.id)
+    db.add(lot)
+    db.commit()
+    corps = {"proprietaire_id": proprio.id, "date": f"{Y}-05-02", "montant": 10, "libelle": "Virement",
+             "repartition": [{"lot_id": lot.id, "montant": 10}]}
+    r = client.post("/api/paiements", json=corps, headers=auth(token_b))
+    assert r.status_code == 200, r.text
+    assert db.query(Mouvement).one().exercice.annee == Y
 
 
 def test_somme_differente_du_montant_refusee(client, db, copro_a, syndic_a, token_a):
