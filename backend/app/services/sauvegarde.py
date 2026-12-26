@@ -70,6 +70,7 @@ TABLES = [
     "ag_reponses", "votes_correspondance", "notifications_pv", "carnet_entretien", "travaux", "relances", "actes_recouvrement", "messages",
     "mandats", "plans_reglement", "plans_reglement_lignes", "plans_reglement_rappels",
     "echeanciers_envoyes",
+    "cles_idempotence",
 ]
 # Comptes cités dans des colonnes JSON (pas de clé étrangère) : exportés et renumérotés à l'import.
 #   mandats.membres : [{"personne_id", "nom"}] ; resolutions.mandat_personnes : [id].

@@ -7,13 +7,14 @@
   mode « Privé » (`coproprietes.transparence_comptes`).
 - `GET /api/echeanciers/mon-pdf` : le PDF de ses propres ensembles (copropriétaire connecté).
 """
+from datetime import datetime, time, timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.core import audit
+from app.core import audit, horloge
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_syndic
 from app.core.money import arrondi, somme
@@ -23,7 +24,7 @@ from app.models.lot import Lot
 from app.models.user import User
 from app.routes.copro import get_or_create_copro
 from app.services import echeancier as service
-from app.services import echeancier_pdf, emailer, envoi_serie, ensembles
+from app.services import echeancier_pdf, emailer, envoi_serie, ensembles, idempotence
 
 router = APIRouter(prefix="/api", tags=["echeanciers"])
 
@@ -32,6 +33,32 @@ class EnvoiIn(BaseModel):
     exercice_id: int
     lot_ids: Optional[List[int]] = None        # None : tous les ensembles
     joindre_situation: bool = False            # tableau « Situation de tous les copropriétaires »
+    renvoyer: bool = False                     # « Renvoyer quand même » : ignore l'anti-doublon du jour
+
+
+def _cle_destinataire(prop) -> tuple:
+    """Clé d'un destinataire dans le journal : e-mail (personne + adresse) ou voie postale (nom)."""
+    if prop.get("voie_postale"):
+        return ("postale", prop.get("nom_complet") or "")
+    return ("email", prop.get("id"), (prop.get("email") or "").lower())
+
+
+def _deja_envoyes_aujourd_hui(db: Session, copro, ex, jour) -> set:
+    """Destinataires déjà servis aujourd'hui pour cet exercice (envoi réussi ou voie postale)."""
+    debut = datetime.combine(jour, time.min)
+    lignes = (db.query(EcheancierEnvoi)
+              .filter(EcheancierEnvoi.copropriete_id == copro.id,
+                      EcheancierEnvoi.exercice_id == ex.id,
+                      EcheancierEnvoi.statut.in_(("envoye", "postale")),
+                      EcheancierEnvoi.envoye_le >= debut,
+                      EcheancierEnvoi.envoye_le < debut + timedelta(days=1)).all())
+    cles = set()
+    for l in lignes:
+        if l.voie == "postale":
+            cles.add(("postale", l.nom or ""))
+        else:
+            cles.add(("email", l.personne_id, (l.destinataire or "").lower()))
+    return cles
 
 
 def _exercice(db: Session, copro, exercice_id: int) -> Exercice:
@@ -156,6 +183,9 @@ def envoyer_echeanciers(data: EnvoiIn, request: Request, db: Session = Depends(g
                          user: User = Depends(require_syndic)):
     """Envoi des échéanciers : un e-mail personnalisé avec SON PDF par destinataire."""
     copro = get_or_create_copro(db, user)
+    deja = idempotence.deja_repondu(db, copro.id, request, "echeanciers")
+    if deja is not None:
+        return deja
     ex = _exercice(db, copro, data.exercice_id)
     if data.joindre_situation and (copro.transparence_comptes or "prive") != "partage":
         raise HTTPException(422, "Le tableau « Situation de tous les copropriétaires » n'est joint que si la "
@@ -163,6 +193,21 @@ def envoyer_echeanciers(data: EnvoiIn, request: Request, db: Session = Depends(g
     principaux = _principaux(db, copro, data.lot_ids)
     if not principaux:
         raise HTTPException(422, "Aucun destinataire sélectionné.")
+    # Anti-doublon métier : pas de second envoi au même destinataire pour le même exercice le
+    # même jour, sauf « Renvoyer quand même » coché par l'utilisateur.
+    deja_le_jour = set() if data.renvoyer else _deja_envoyes_aujourd_hui(db, copro, ex, horloge.aujourd_hui())
+    restants, deja_envoyes = [], []
+    for lot in principaux:
+        prop = service.echeancier(db, copro, ex, lot)["ensemble"]["proprietaire"]
+        if prop is not None and _cle_destinataire(prop) in deja_le_jour:
+            deja_envoyes.append({"nom": prop["nom_complet"], "lot_id": lot.id})
+            continue
+        restants.append(lot)
+    if not restants:
+        return {"nb_envoyes": 0, "nb_erreurs": 0, "erreurs": [], "postaux": [], "sans_email": [],
+                "deja_envoyes": deja_envoyes, "nb_deja_envoyes": len(deja_envoyes),
+                "pdf_groupe": f"/api/echeanciers/pdf-groupe?exercice_id={ex.id}"}
+    principaux = restants
     acteur = envoi_serie.acteur_de(user)
 
     def charger(session):
@@ -193,7 +238,7 @@ def envoyer_echeanciers(data: EnvoiIn, request: Request, db: Session = Depends(g
         return envoi_serie.Preparation(
             expedition=envoi_serie.expedition_de(copro), courriels=courriels,
             contexte={"copro_id": copro.id, "exercice_id": ex.id, "exercice": ex.annee,
-                      "postaux": postaux, "sans_email": sans_email,
+                      "postaux": postaux, "sans_email": sans_email, "deja_envoyes": deja_envoyes,
                       "avec_situation": bool(data.joindre_situation)})
 
     def envoyer(expedition, destinataire, sujet, corps, pieces=None):
@@ -208,12 +253,13 @@ def envoyer_echeanciers(data: EnvoiIn, request: Request, db: Session = Depends(g
                 personne_id=envoi.courriel.destinataire.personne_id, nom=d["nom"],
                 destinataire=envoi.courriel.destinataire.email, voie="email",
                 statut=envoi.statut, message=envoi.message or "",
-                avec_situation=ctx["avec_situation"]))
+                envoye_le=horloge.maintenant(), avec_situation=ctx["avec_situation"]))
         for p in ctx["postaux"]:
             session.add(EcheancierEnvoi(
                 copropriete_id=ctx["copro_id"], exercice_id=ctx["exercice_id"], exercice=ctx["exercice"],
                 nom=p["nom"], destinataire="", voie="postale", statut="postale",
-                message=p["motif"], avec_situation=ctx["avec_situation"]))
+                message=p["motif"], envoye_le=horloge.maintenant(),
+                avec_situation=ctx["avec_situation"]))
         envoyes = [e for e in envois if e.statut == "envoye"]
         erreurs = [{"destinataire": e.courriel.destinataire.email, "message": e.message}
                    for e in envois if e.statut != "envoye"]
@@ -224,9 +270,13 @@ def envoyer_echeanciers(data: EnvoiIn, request: Request, db: Session = Depends(g
         session.flush()
         return {"nb_envoyes": len(envoyes), "nb_erreurs": len(erreurs), "erreurs": erreurs,
                 "postaux": ctx["postaux"], "sans_email": ctx["sans_email"],
+                "deja_envoyes": ctx.get("deja_envoyes", []),
+                "nb_deja_envoyes": len(ctx.get("deja_envoyes", [])),
                 "pdf_groupe": f"/api/echeanciers/pdf-groupe?exercice_id={ctx['exercice_id']}"}
 
-    return envoi_serie.envoyer_en_serie(db, charger, enregistrer, envoyer)
+    resultat = envoi_serie.envoyer_en_serie(db, charger, enregistrer, envoyer)
+    idempotence.memoriser(db, copro.id, request, "echeanciers", resultat)
+    return resultat
 
 
 @router.get("/echeanciers/historique")
