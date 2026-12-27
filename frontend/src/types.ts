@@ -242,6 +242,8 @@ export interface EcheancierResultat {
   postaux: { nom: string; lot_id: number; motif: string }[];
   sans_email: { nom: string; motif: string }[];
   pdf_groupe: string;
+  deja_envoyes?: { nom: string; lot_id: number }[];
+  nb_deja_envoyes?: number;
 }
 
 export interface EcheancierEnvoi {
