@@ -134,7 +134,7 @@ def test_suppression_refusee_exercice_clos(client, db, copro_a, token_a):
 def test_suppression_refusee_comptes_approuves(client, db, copro_a, token_a):
     _lot(client, token_a)
     ex = _exercice(client, token_a, annee=2025)
-    appel = _appel(client, token_a, ex["id"])
+    appel = _appel(client, token_a, ex["id"], date_emission="2025-01-05")
     r = client.put(f"/api/exercices/{ex['id']}", json={
         "annee": 2025, "cloture": True, "comptes_approuves_le": "2026-06-15"}, headers=auth(token_a))
     assert r.status_code == 200, r.text
@@ -255,7 +255,7 @@ def test_modification_refusee_si_paye(client, db, copro_a, token_a):
 def test_modification_refusee_exercice_clos_ou_approuve(client, db, copro_a, token_a):
     _lot(client, token_a)
     ex = _exercice(client, token_a, annee=2025)
-    appel = _appel(client, token_a, ex["id"])
+    appel = _appel(client, token_a, ex["id"], date_emission="2025-01-05")
     assert client.put(f"/api/exercices/{ex['id']}", json={"annee": 2025, "cloture": True},
                       headers=auth(token_a)).status_code == 200
     r = client.put(f"/api/appels/{appel['id']}", json={

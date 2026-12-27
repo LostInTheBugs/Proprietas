@@ -144,6 +144,8 @@ def test_generation_arrondis_le_dernier_recoit_le_reste(db, copro_a):
 
 def test_generation_refuse_un_exercice_deja_appele(client, db, copro_a, syndic_a, token_a):
     ex, _, _ = _exercice(db, copro_a)                         # un appel de provisions existe déjà
+    ex.cloture, ex.comptes_approuves_le = False, None         # ouvert : on atteint le refus « déjà appelé »
+    db.commit()
     r = client.post(f"/api/exercices/{ex.id}/appels/generer", json={"nb_appels": 4}, headers=auth(token_a))
     assert r.status_code == 409
     assert "déjà 1 appel" in r.json()["detail"]
