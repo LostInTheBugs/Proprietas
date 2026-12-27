@@ -11,6 +11,7 @@ from app.services.two_factor import politique_defaut
 from app.services import dossiers as dossiers_service
 from app.services import comptes_bancaires
 from app.services import reprise
+from app.services.exercices import exiger_date_dans_exercice, exiger_ouvert
 from app.core.money import D, arrondi, somme
 from app.models.exercice import Exercice
 from datetime import datetime
@@ -194,11 +195,12 @@ def transfert_fonds_travaux(
         if ex is None:
             raise HTTPException(422, "Cet exercice n'appartient pas à la copropriété.")
     else:
-        ex = (db.query(Exercice).filter(Exercice.copropriete_id == copro.id, Exercice.annee == data.date.year).first()
-              or db.query(Exercice).filter(Exercice.copropriete_id == copro.id)
-              .order_by(Exercice.annee.desc()).first())
+        ex = db.query(Exercice).filter(Exercice.copropriete_id == copro.id,
+                                       Exercice.annee == data.date.year).first()
         if ex is None:
-            raise HTTPException(422, "Aucun exercice : créez d'abord l'exercice du transfert.")
+            raise HTTPException(422, f"Créez l'exercice {data.date.year} avant d'enregistrer ce transfert.")
+    exiger_ouvert(ex)
+    exiger_date_dans_exercice(ex, data.date)
     m = Mouvement(copropriete_id=copro.id, exercice_id=ex.id, date=data.date,
                   libelle=(data.libelle or "").strip() or comptes_bancaires.LIBELLE_TRANSFERT,
                   type=comptes_bancaires.TYPE_TRANSFERT, categorie=comptes_bancaires.CATEGORIE_TRANSFERT,

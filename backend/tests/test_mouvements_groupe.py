@@ -28,12 +28,16 @@ def _base(client, db, copro, token):
     db.add(edf)
     db.commit()
     ids = []
-    for jour, typ, cat in ((f"{Y - 1}-12-10", "depense", "autre"), (f"{Y - 1}-12-20", "depense", "autre"),
-                           (f"{Y}-01-05", "encaissement", "charges")):
-        r = client.post(f"/api/exercices/{ex[Y]}/mouvements", json={
-            "date": jour, "libelle": "Ligne", "type": typ, "categorie": cat, "montant": 100}, headers=auth(token))
-        assert r.status_code == 200, r.text
-        ids.append(r.json()["id"])
+    # Mouvements déjà présents dans l'exercice Y avec une date de Y−1 (l'API refuse désormais de les
+    # y créer) : cas des données existantes que le reclassement vient corriger.
+    for jour, typ, cat in ((date(Y - 1, 12, 10), "depense", "autre"), (date(Y - 1, 12, 20), "depense", "autre"),
+                           (date(Y - 1, 1, 5), "encaissement", "charges")):
+        m = Mouvement(copropriete_id=copro.id, exercice_id=ex[Y], date=jour, libelle="Ligne",
+                      type=typ, categorie=cat, montant=100)
+        db.add(m)
+        db.flush()
+        ids.append(m.id)
+    db.commit()
     return ex, edf, ids
 
 

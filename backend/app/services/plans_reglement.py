@@ -38,6 +38,8 @@ from decimal import Decimal
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.services.exercices import exiger_ouvert
+
 from app.core.money import D, arrondi, somme
 from app.models.appel import AppelFonds, AppelLot
 from app.models.copropriete import Copropriete
@@ -558,10 +560,7 @@ def _exercice_emission(db: Session, copro: Copropriete, date_emission: date) -> 
     if ex is None:
         raise HTTPException(422, f"Aucun exercice {date_emission.year} dans cette copropriété : "
                                  "créez-le avant d'appeler des arriérés à cette date.")
-    if ex.cloture or ex.comptes_approuves_le is not None:
-        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
-        raise HTTPException(422, f"Impossible d'appeler des arriérés sur l'exercice {ex.annee} : "
-                                 f"l'exercice est {etat}.")
+    exiger_ouvert(ex)
     return ex
 
 
@@ -663,10 +662,7 @@ def imputer_credit(db: Session, copro: Copropriete, plan: PlanReglement,
           .filter(Exercice.copropriete_id == copro.id, Exercice.annee == exercice_annee).first())
     if ex is None:
         raise HTTPException(422, f"Aucun exercice {exercice_annee} dans cette copropriété.")
-    if ex.cloture or ex.comptes_approuves_le is not None:
-        etat = "clôturé et ses comptes approuvés" if ex.comptes_approuves_le is not None else "clôturé"
-        raise HTTPException(422, f"Impossible d'imputer un crédit sur l'exercice {ex.annee} : "
-                                 f"l'exercice est {etat}.")
+    exiger_ouvert(ex)
     lot = ligne.lot if ligne.lot is not None else db.get(Lot, ligne.lot_id)
     if lot is None:
         raise HTTPException(422, "Lot de la ligne introuvable.")
