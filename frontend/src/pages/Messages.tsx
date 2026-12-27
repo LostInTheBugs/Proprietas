@@ -314,7 +314,9 @@ export default function Messages() {
           )}
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={voir} disabled={!sujet.trim() || !corps.trim()}>Aperçu</Button>
-            <Button onClick={envoyer} disabled={!apercu || busy || !apercu.destinataires.some((d) => d.email)}>Envoyer</Button>
+            <Button onClick={envoyer} disabled={!apercu || busy || !apercu.destinataires.some((d) => d.email)}>
+              {busy ? "Enregistrement…" : "Envoyer"}
+            </Button>
           </div>
         </div>
       </Card>

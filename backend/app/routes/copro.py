@@ -11,8 +11,9 @@ from app.models.mouvement import Mouvement
 from app.schemas import CoproOut, CoproUpdate, MouvementOut, TransfertFondsTravauxIn, TresorerieOut
 from app.services.two_factor import politique_defaut
 from app.services import dossiers as dossiers_service
-from app.services import comptes_bancaires
+from app.services import comptes_bancaires, idempotence
 from app.services import reprise
+from app.services.exercices import exiger_date_dans_exercice, exiger_ouvert
 from app.core.money import D, arrondi, somme
 from app.models.exercice import Exercice
 from datetime import datetime
@@ -227,6 +228,9 @@ def transfert_fonds_travaux(
     copropriétaires (aucun lot, aucun appel) ni à la régularisation des charges.
     """
     copro = get_or_create_copro(db, user)
+    deja = idempotence.deja_repondu(db, copro.id, request, "transfert")
+    if deja is not None:
+        return deja
     if data.montant is None or data.montant <= 0:
         raise HTTPException(422, "Le montant du transfert doit être positif.")
     ex = None
@@ -236,11 +240,12 @@ def transfert_fonds_travaux(
         if ex is None:
             raise HTTPException(422, "Cet exercice n'appartient pas à la copropriété.")
     else:
-        ex = (db.query(Exercice).filter(Exercice.copropriete_id == copro.id, Exercice.annee == data.date.year).first()
-              or db.query(Exercice).filter(Exercice.copropriete_id == copro.id)
-              .order_by(Exercice.annee.desc()).first())
+        ex = db.query(Exercice).filter(Exercice.copropriete_id == copro.id,
+                                       Exercice.annee == data.date.year).first()
         if ex is None:
-            raise HTTPException(422, "Aucun exercice : créez d'abord l'exercice du transfert.")
+            raise HTTPException(422, f"Créez l'exercice {data.date.year} avant d'enregistrer ce transfert.")
+    exiger_ouvert(ex)
+    exiger_date_dans_exercice(ex, data.date)
     m = Mouvement(copropriete_id=copro.id, exercice_id=ex.id, date=data.date,
                   libelle=(data.libelle or "").strip() or comptes_bancaires.LIBELLE_TRANSFERT,
                   type=comptes_bancaires.TYPE_TRANSFERT, categorie=comptes_bancaires.CATEGORIE_TRANSFERT,
@@ -251,4 +256,6 @@ def transfert_fonds_travaux(
                       detail=f"Transfert #{m.id} : {m.montant} € du compte du syndicat vers le compte du fonds de travaux")
     db.commit()
     db.refresh(m)
-    return m
+    reponse = MouvementOut.model_validate(m).model_dump(mode="json")
+    idempotence.memoriser(db, copro.id, request, "transfert", reponse)
+    return reponse

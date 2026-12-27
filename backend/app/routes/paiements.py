@@ -12,6 +12,7 @@ from app.core.money import LIMITE_MONTANT, decimal_saisi
 from app.models.user import User
 from app.routes.copro import get_or_create_copro
 from app.schemas import AppelLettrageOut, MouvementOut, PaiementIn, RepartitionOut
+from app.services import idempotence
 from app.services import paiements as svc
 
 router = APIRouter(prefix="/api/paiements", tags=["paiements"])
@@ -39,6 +40,9 @@ def repartition(proprietaire_id: int, montant: str, appel_id: int | None = None,
 def enregistrer(data: PaiementIn, request: Request, db: Session = Depends(get_db),
                 user: User = Depends(require_syndic)):
     copro = get_or_create_copro(db, user)
+    deja = idempotence.deja_repondu(db, copro.id, request, "paiement")
+    if deja is not None:
+        return deja
     crees = svc.enregistrer(db, copro, data.proprietaire_id, data.date, data.montant, data.libelle,
                             data.repartition, appel_id=data.appel_id)
     detail = ", ".join(f"{m.libelle.rsplit('—', 1)[-1].strip()} {m.montant:.2f} €" for m in crees)
@@ -49,4 +53,6 @@ def enregistrer(data: PaiementIn, request: Request, db: Session = Depends(get_db
     db.commit()
     for m in crees:
         db.refresh(m)
-    return crees
+    reponse = [MouvementOut.model_validate(m).model_dump(mode="json") for m in crees]
+    idempotence.memoriser(db, copro.id, request, "paiement", reponse)
+    return reponse

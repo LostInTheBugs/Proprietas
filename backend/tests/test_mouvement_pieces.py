@@ -79,7 +79,12 @@ def test_contrats_avec_total_des_depenses(client, db, copro_a, syndic_a, token_a
     url = f"/api/exercices/{ex_id}/mouvements"
     client.post(url, json=_corps(contrat_id=contrat.id), headers=auth(token_a))
     client.post(url, json=_corps(contrat_id=contrat.id, montant=80.5, date=f"{Y}-03-01"), headers=auth(token_a))
-    # Une dépense d'une autre année compte dans le nombre, pas dans le total de l'année.
-    client.post(url, json=_corps(contrat_id=contrat.id, montant=999, date=f"{Y - 1}-12-01"), headers=auth(token_a))
+    # Une dépense d'une autre année (dans l'exercice de son année) compte dans le nombre,
+    # pas dans le total de l'année.
+    ex_prec = client.post("/api/exercices", json={"annee": Y - 1}, headers=auth(token_a))
+    assert ex_prec.status_code == 200, ex_prec.text
+    r = client.post(f"/api/exercices/{ex_prec.json()['id']}/mouvements",
+                    json=_corps(contrat_id=contrat.id, montant=999, date=f"{Y - 1}-12-01"), headers=auth(token_a))
+    assert r.status_code == 200, r.text
     [c] = client.get("/api/contrats", headers=auth(token_a)).json()
     assert (c["nb_mouvements"], c["depenses_annee"]) == (3, 200.5)

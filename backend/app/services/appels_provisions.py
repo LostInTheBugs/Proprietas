@@ -21,6 +21,7 @@ from app.models.appel import AppelFonds, AppelLot
 from app.models.lot import Lot
 from app.services import cles
 from app.services.country_rules import repartir_par_tantiemes
+from app.services.exercices import exiger_date_dans_exercice, exiger_ouvert
 from app.services.fonds_travaux import cotisation_fonds_travaux, parts_par_appel
 
 MAX_APPELS = 12
@@ -74,6 +75,7 @@ def libelle_appel(annee: int, i: int, nb: int) -> str:
 def preparer(db: Session, copro, ex, nb_appels: int | None = None,
              verifier_existants: bool = True) -> list[dict]:
     """Prépare les appels de provisions de l'exercice (sans les écrire) : libellés, dates, parts."""
+    exiger_ouvert(ex)
     nb = int(nb_appels) if nb_appels is not None else int(copro.appel_nb_defaut or NB_APPELS_DEFAUT)
     if not 1 <= nb <= MAX_APPELS:
         raise HTTPException(422, f"Nombre d'appels par exercice : entre 1 et {MAX_APPELS}.")
@@ -99,6 +101,7 @@ def preparer(db: Session, copro, ex, nb_appels: int | None = None,
     specs: list[dict] = []
     for i in range(nb):
         emission, echeance = dates_appel(ex.annee, i, nb, jour, mois_avance)
+        exiger_date_dans_exercice(ex, emission, provisions=True)
         charges = cles.repartir_selon_budget(db, copro.id, ex.id, parts_budget[i])
         fonds = ({p["lot"].id: p["montant_charges"] for p in repartir_par_tantiemes(parts_fonds[i], lots)}
                  if parts_fonds[i] > 0 else {})
