@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Badge, Button, Modal } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** Résolutions types d'une AG annuelle : cases à cocher (pré-cochées : celles de chaque année). */
 
@@ -19,7 +20,7 @@ export function useModele(jour: string): [ModeleResolution[], Set<string>, (s: S
     api.get<ModeleResolution[]>(`/ag/modele-annuelle?jour=${jour}`).then((m) => {
       setModele(m);
       setChoix(new Set(m.filter((x) => x.coche).map((x) => x.code)));
-    }).catch(() => {});
+    }).catch(() => signalerErreur("Impossible de charger le modèle de résolutions"));
   }, [jour]);
   return [modele, choix, setChoix];
 }

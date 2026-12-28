@@ -4,6 +4,7 @@ import { useUser } from "../auth";
 import type { Document, Dossier, DossiersArbre } from "../types";
 import { cheminDossier, fmtDate } from "../types";
 import { Badge, Button, Card, Empty, Input, Modal, Select } from "../components/ui";
+import { signalerErreur } from "../erreurs";
 
 const CAT_LABELS: Record<string, string> = {
   contrat: "Contrat",
@@ -50,7 +51,7 @@ export default function Documents() {
     setTotal(arbre.total);
     setDocs(liste);
   }
-  useEffect(() => { load().catch(() => {}); }, []);
+  useEffect(() => { load().catch(() => signalerErreur("Impossible de charger les documents")); }, []);
 
   const parId = useMemo(() => new Map(dossiers.map((d) => [d.id, d])), [dossiers]);
   const dossierCourant = typeof selection === "number" ? parId.get(selection) ?? null : null;

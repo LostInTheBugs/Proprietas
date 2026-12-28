@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, getToken } from "../api";
 import { Button, Card, Input } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 interface ResultatImport {
   copropriete_id: number;
@@ -209,7 +210,7 @@ export function ComptesACompleterCard({ onChanged }: { onChanged?: () => void })
   const [message, setMessage] = useState("");
   const [erreur, setErreur] = useState("");
 
-  const charger = () => api.get<CompteACompleter[]>("/sauvegarde/comptes-a-completer").then(setComptes).catch(() => {});
+  const charger = () => api.get<CompteACompleter[]>("/sauvegarde/comptes-a-completer").then(setComptes).catch(() => signalerErreur("Impossible de charger les comptes à compléter"));
   useEffect(() => { charger(); }, []);
   if (comptes.length === 0 && !message) return null;
 

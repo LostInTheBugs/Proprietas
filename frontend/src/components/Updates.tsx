@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink } from "react-router";
 import { api } from "../api";
 import { Badge, Button, Card, Input, Modal, Select } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 export interface ReleaseInfo { version: string; published_at: string; url: string; notes: string }
 export interface UpdateState {
@@ -17,6 +18,12 @@ export interface UpdateState {
     precedente: { version: string; image: boolean; octets: number | null } | null;
   };
   settings: { check_interval_s: number; auto_apply: boolean; ignorer_auto: string };
+  diagnostic: {
+    version: string; precedente: string; at: number;
+    coherence: { ok?: boolean; anomalies?: number; erreur?: string;
+      coproprietes?: { copropriete_id: number; nom: string; ok: boolean; anomalies: number }[] };
+    copro: { statut: number; detail: string };
+  } | null;
 }
 
 const INTERVALLES: [number, string][] = [
@@ -31,7 +38,7 @@ const jour = (iso: string) => (iso ? new Date(iso).toLocaleDateString("fr-FR") :
 /** Version installée (pied de la barre latérale). Publique : aucune connexion requise. */
 export function VersionTag() {
   const [v, setV] = useState("");
-  useEffect(() => { api.get<{ version: string }>("/version").then((r) => setV(r.version)).catch(() => {}); }, []);
+  useEffect(() => { api.get<{ version: string }>("/version").then((r) => setV(r.version)).catch(() => { /* conservé : étiquette de version du pied de barre latérale, purement informative — un échec ne prive d'aucune donnée ni d'aucune action */ }); }, []);
   return v ? <p className="mt-2 text-[11px] text-slate-400">Proprietas {v}</p> : null;
 }
 
@@ -42,8 +49,8 @@ function useUpdates() {
   useEffect(() => {
     api.get<{ instance_admin: boolean }>("/updates/me").then((r) => {
       setAdmin(r.instance_admin);
-      if (r.instance_admin) api.get<UpdateState>("/admin/updates").then(setSt).catch(() => {});
-    }).catch(() => {});
+      if (r.instance_admin) api.get<UpdateState>("/admin/updates").then(setSt).catch(() => signalerErreur("Impossible de charger les mises à jour"));
+    }).catch(() => signalerErreur("Impossible de charger l'état des mises à jour"));
   }, []);
   return { admin, st, setSt };
 }
@@ -96,6 +103,29 @@ export function UpdatesCard() {
           Dernière vérification : {quand(st.check.last_at)}
           {st.check.error && <span className="block text-red-600">Échec : {st.check.error}</span>}
         </p>
+        {st.diagnostic && (
+          <div className="space-y-1 rounded-lg border border-slate-200 px-3 py-2" data-diagnostic-maj>
+            <p>
+              Diagnostic après mise à jour du {quand(st.diagnostic.at)}
+              {st.diagnostic.precedente ? <> (depuis <b>{st.diagnostic.precedente}</b>)</> : null} :{" "}
+              {st.diagnostic.copro.statut === 200 && st.diagnostic.coherence.ok
+                ? <Badge color="green">aucune anomalie</Badge>
+                : <Badge color="red">à vérifier</Badge>}
+            </p>
+            <ul className="list-disc space-y-0.5 pl-5 text-xs text-slate-600">
+              <li>
+                Contrôle de cohérence : {st.diagnostic.coherence.erreur
+                  ? `échec (${st.diagnostic.coherence.erreur})`
+                  : `${st.diagnostic.coherence.anomalies ?? 0} anomalie(s) sur ${st.diagnostic.coherence.coproprietes?.length ?? 0} copropriété(s)`}
+              </li>
+              <li>
+                GET /api/copro : {st.diagnostic.copro.statut === 200
+                  ? "200"
+                  : `échec (${st.diagnostic.copro.statut || "?"}) ${st.diagnostic.copro.detail}`}
+              </li>
+            </ul>
+          </div>
+        )}
 
         {st.available && (
           <div className="flex flex-wrap gap-2">
@@ -242,7 +272,7 @@ export function InstanceAdminsCard({ myId }: { myId?: number }) {
   const [error, setError] = useState("");
   useEffect(() => {
     if (admin && st?.mode === "server")
-      api.get<InstanceAdmin[]>("/admin/instance-admins").then(setAdmins).catch(() => {});
+      api.get<InstanceAdmin[]>("/admin/instance-admins").then(setAdmins).catch(() => signalerErreur("Impossible de charger les administrateurs de l'instance"));
   }, [admin, st?.mode]);
   if (!admin || st?.mode !== "server") return null;
 

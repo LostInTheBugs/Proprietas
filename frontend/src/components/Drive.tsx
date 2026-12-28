@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { Button, Card, Input, Select } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 interface EtatDrive {
   autorise: boolean;
@@ -62,7 +63,7 @@ export function DriveCard() {
     setGoogleSecret("");
   }
   useEffect(() => {
-    api.get<EtatDrive>("/drive").then(afficher).catch(() => {});
+    api.get<EtatDrive>("/drive").then(afficher).catch(() => signalerErreur("Impossible de charger l'état du drive"));
     // Retour de la page de Google : le serveur renvoie ici avec le résultat dans l'adresse.
     const params = new URLSearchParams(window.location.search);
     const ok = params.get("drive_ok"), erreur = params.get("drive_erreur");

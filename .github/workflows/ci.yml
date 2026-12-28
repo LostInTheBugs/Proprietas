@@ -70,3 +70,66 @@ jobs:
         run: npm ci
       - name: Build (inclut tsc -b, donc le typecheck)
         run: npm run build
+
+  # Test d'upgrade (tâche 163, lot G) : une base créée ET remplie par la dernière version taguée
+  # (sa tête Alembic) est migrée vers HEAD, puis les GET principaux doivent répondre 200.
+  # Deux bases : SQLite et PostgreSQL 16 (service Postgres).
+  upgrade:
+    name: Upgrade (dernière release vers HEAD, ${{ matrix.db }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: proprietas
+          POSTGRES_DB: proprietas
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Dernière version publiée (tag)
+        run: echo "TAG=$(git tag --list '[0-9]*' --sort=-v:refname | head -1)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Arbre de la version taguée
+        run: git worktree add --detach /tmp/ancienne "$TAG"
+      - name: Dépendances de l'ancienne version
+        run: |
+          python -m venv /tmp/venv-ancienne
+          /tmp/venv-ancienne/bin/pip install -q -r /tmp/ancienne/backend/requirements.txt
+      - name: Dépendances de HEAD
+        run: |
+          python -m venv /tmp/venv-head
+          /tmp/venv-head/bin/pip install -q -r backend/requirements.txt
+      - name: Variables de la base
+        run: |
+          echo "COPRO_SECRET_KEY=$(python3 -c "print('k' * 40)")" >> "$GITHUB_ENV"
+          if [ "${{ matrix.db }}" = "postgres" ]; then
+            echo "COPRO_DATABASE_URL=postgresql+psycopg2://postgres:proprietas@127.0.0.1:5432/proprietas" >> "$GITHUB_ENV"
+          else
+            echo "COPRO_DATABASE_URL=sqlite:////tmp/upgrade.db" >> "$GITHUB_ENV"
+          fi
+      - name: Base à la tête Alembic de l'ancienne version
+        working-directory: /tmp/ancienne/backend
+        run: /tmp/venv-ancienne/bin/python -m alembic upgrade head
+      - name: Données de départ (ancienne version)
+        working-directory: /tmp/ancienne/backend
+        run: PYTHONPATH=. /tmp/venv-ancienne/bin/python "$GITHUB_WORKSPACE/backend/scripts/ci_upgrade_donnees.py"
+      - name: Upgrade vers HEAD
+        working-directory: backend
+        run: /tmp/venv-head/bin/python -m alembic upgrade head
+      - name: GET principaux après upgrade
+        working-directory: backend
+        run: PYTHONPATH=. /tmp/venv-head/bin/python scripts/ci_upgrade_verifier.py

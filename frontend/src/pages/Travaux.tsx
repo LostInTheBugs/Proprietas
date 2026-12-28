@@ -4,6 +4,7 @@ import { useUser } from "../auth";
 import type { Travaux } from "../types";
 import { fmtEUR } from "../types";
 import { Button, Card, Input, Modal, Select, Badge, Empty } from "../components/ui";
+import { signalerErreur } from "../erreurs";
 
 const CATEGORIES: Record<string, string> = {
   toiture: "Toiture / couverture",
@@ -39,7 +40,7 @@ export default function TravauxPage() {
     setTravaux(t);
     setBudget(r.budget_previsionnel ?? 0);
   }, []);
-  useEffect(() => { load().catch(() => {}); }, [load]);
+  useEffect(() => { load().catch(() => signalerErreur("Impossible de charger les travaux")); }, [load]);
 
   const total = travaux.reduce((s, t) => s + t.montant, 0);
   const parAnnee = travaux.reduce<Record<number, number>>((acc, t) => {

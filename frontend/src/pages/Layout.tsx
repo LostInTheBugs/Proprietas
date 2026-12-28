@@ -4,6 +4,7 @@ import { api, clearToken } from "../api";
 import { useUser } from "../auth";
 import type { Copro } from "../types";
 import { UpdatesBanner, VersionTag } from "../components/Updates";
+import { BandeauErreurs, signalerErreur } from "../erreurs";
 
 const NAV: { to: string; label: string; icon: string; syndic?: boolean }[] = [
   { to: "/", label: "Tableau de bord", icon: "▦" },
@@ -47,7 +48,7 @@ export default function Layout() {
   const nav = useNavigate();
 
   useEffect(() => {
-    api.get<CoproLien[]>("/auth/coproprietes").then(setCopros).catch(() => {});
+    api.get<CoproLien[]>("/auth/coproprietes").then(setCopros).catch(() => signalerErreur("Impossible de charger la liste des copropriétés"));
   }, []);
 
   useEffect(() => {
@@ -55,7 +56,7 @@ export default function Layout() {
     if (user?.role !== "syndic") return;
     api.get<{ exposed_unprotected: boolean }>("/instance")
       .then((i) => setAlerteExposition(!!i.exposed_unprotected))
-      .catch(() => {});
+      .catch(() => signalerErreur("Impossible de charger l'état de l'instance"));
   }, [user?.role]);
 
   // Panneau de navigation mobile : Échap ferme, le défilement de la page est gelé tant qu'il est ouvert.
@@ -107,7 +108,7 @@ export default function Layout() {
   }
 
   async function logout() {
-    await api.post("/auth/logout").catch(() => {});
+    await api.post("/auth/logout").catch(() => { /* conservé : la déconnexion navigue vers /login juste après ; un bandeau serait démonté avec la page */ });
     clearToken(); // nettoyage d'un éventuel jeton hérité
     nav("/login");
   }
@@ -282,6 +283,7 @@ export default function Layout() {
           </div>
         )}
         <main className="flex-1 overflow-x-hidden px-4 py-6 md:px-8">
+          <BandeauErreurs />
           <Outlet />
         </main>
       </div>

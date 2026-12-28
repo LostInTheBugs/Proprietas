@@ -13,6 +13,7 @@ import { OngletsAg } from "./ag/OngletsAg";
 import ModalAg from "./ag/ModalAg";
 import ModalResolution from "./ag/ModalResolution";
 import { estEtape, etapeParDefaut, libelleTypeAg, trierAVenir, trierHistorique, type Etape } from "./ag/etapes";
+import { signalerErreur } from "../erreurs";
 
 const ONGLETS_PAGE = [
   { cle: "a-venir", libelle: "À venir", to: "/ag" },
@@ -55,7 +56,7 @@ export default function Ag() {
     setLots(l);
     setMajorites(m);
   }, []);
-  useEffect(() => { load().catch(() => {}).finally(() => setCharge(true)); }, [load]);
+  useEffect(() => { load().catch(() => signalerErreur("Impossible de charger les assemblées générales")).finally(() => setCharge(true)); }, [load]);
 
   const total = lots.reduce((s, l) => s + l.tantiemes, 0);
 
@@ -81,7 +82,7 @@ export default function Ag() {
 
   const rechargerInvitations = useCallback(() => {
     if (agCourante === null) return;
-    api.get<Invitation[]>(`/ag/${agCourante}/invitations`).then(setInvitations).catch(() => {});
+    api.get<Invitation[]>(`/ag/${agCourante}/invitations`).then(setInvitations).catch(() => signalerErreur("Impossible de charger les invitations"));
   }, [agCourante]);
 
   // URL canonique : une étape inconnue, un identifiant inconnu ou un onglet interdit redirigent

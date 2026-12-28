@@ -12,6 +12,7 @@ import {
   dateHeure,
 } from "../components/Connexions";
 import type { AuditEntry, Connexions, Copro, DiagnosticItem, InstanceOut, TwoFactorStatus, User } from "../types";
+import { signalerErreur } from "../erreurs";
 
 const LIBELLES_ACTIONS: Record<string, string> = {
   ...LIBELLES_CONNEXION,
@@ -91,18 +92,18 @@ export default function Securite() {
   }
 
   function chargerStatut() {
-    api.get<TwoFactorStatus>("/auth/2fa/status").then(setStatut).catch(() => {});
+    api.get<TwoFactorStatus>("/auth/2fa/status").then(setStatut).catch(() => signalerErreur("Impossible de charger l'état de la double authentification"));
   }
 
   function chargerUsers() {
-    api.get<User[]>("/auth/users").then(setUsers).catch(() => {});
+    api.get<User[]>("/auth/users").then(setUsers).catch(() => signalerErreur("Impossible de charger les comptes utilisateurs"));
   }
 
   function chargerAudit(offset = 0) {
     api.get<AuditEntry[]>(`/audit?limit=50&offset=${offset}`).then((rows) => {
       setAudit((prev) => (offset === 0 ? rows : [...prev, ...rows]));
       setAuditFini(rows.length < 50);
-    }).catch(() => {});
+    }).catch(() => signalerErreur("Impossible de charger le journal d'audit"));
   }
 
   function chargerInstance() {
@@ -110,12 +111,12 @@ export default function Securite() {
       setInst(i);
       setMode(i.mode);
       setUrlPublique(i.public_url);
-    }).catch(() => {});
+    }).catch(() => signalerErreur("Impossible de charger les réglages de l'instance"));
   }
 
   useEffect(() => {
     chargerStatut();
-    api.get<Copro>("/copro").then(setCopro).catch(() => {});
+    api.get<Copro>("/copro").then(setCopro).catch(() => signalerErreur("Impossible de charger les réglages de la copropriété"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -248,7 +249,7 @@ export default function Securite() {
     setError("");
     try {
       await api.post("/auth/logout-all");
-      await api.post("/auth/logout").catch(() => {});
+      await api.post("/auth/logout").catch(() => { /* conservé : juste après « Déconnecter tous les appareils » (logout-all) ; la session est déjà révoquée côté serveur et la page navigue vers /login */ });
       clearToken(); // nettoyage d'un éventuel jeton hérité
       window.location.href = "/login";
     } catch (err) {

@@ -12,6 +12,7 @@ import { SoldesARegulariser } from "../components/SoldesARegulariser";
 import { ComptesParAnnee } from "../components/ComptesParAnnee";
 import { ChargesRecuperables } from "../components/ChargesRecuperables";
 import { SommesDuesTuile } from "../components/SommesDues";
+import { signalerErreur } from "../erreurs";
 
 const MOIS_COURTS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
 
@@ -38,7 +39,7 @@ export default function Dashboard() {
       } catch { /* non bloquant */ }
     }
   }, []);
-  useEffect(() => { load().catch(() => {}); }, [load]);
+  useEffect(() => { load().catch(() => signalerErreur("Impossible de charger le tableau de bord")); }, [load]);
 
   if (!recap || recap.annee === 0) {
     return (

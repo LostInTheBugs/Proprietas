@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { Controle, ControleBanque, EtatReprise, EtatRepriseDetail, ImportReprise, Lot, SoldesAnnuels } from "../types";
 import { fmtDate, fmtEUR } from "../types";
 import { Badge, Button, Card, Empty, Input, Select } from "../components/ui";
+import { signalerErreur } from "../erreurs";
 
 /**
  * Reprise de l'historique (tâche 32) : ce que chaque copropriétaire devait au 31 décembre d'une
@@ -74,7 +75,7 @@ export default function Historique() {
 
   useEffect(() => {
     charger();
-    api.get<Lot[]>("/lots").then(setLots).catch(() => {});
+    api.get<Lot[]>("/lots").then(setLots).catch(() => signalerErreur("Impossible de charger les lots"));
   }, []);
 
   async function ouvrir(id: number) {
