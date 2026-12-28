@@ -16,8 +16,8 @@ class Copropriete(Base):
     devise = Column(String, default="EUR")
     # Fonds de travaux (obligatoire en France depuis la loi ALUR,
     # plus d'exemption < 10 lots : taux minimum 5 % du budget prévisionnel)
-    fonds_travaux_actif = Column(Boolean, default=True)
-    fonds_travaux_taux_pct = Column(Numeric(7, 4), default=5.0)
+    fonds_travaux_actif = Column(Boolean, nullable=False, default=True, server_default=text("true"))
+    fonds_travaux_taux_pct = Column(Numeric(7, 4), nullable=False, default=5.0, server_default="5")
     fonds_travaux_depuis = Column(Integer, nullable=True)
     fonds_travaux_compte = Column(String, default="")
     compte_bancaire_separe = Column(String, default="")
@@ -39,7 +39,7 @@ class Copropriete(Base):
     compte_bancaire_modifie_le = Column(DateTime, nullable=True)
     # Envoi des convocations par email
     smtp_host = Column(String, default="")
-    smtp_port = Column(Integer, default=587)
+    smtp_port = Column(Integer, nullable=False, default=587, server_default="587")
     smtp_user = Column(String, default="")
     # Chiffré en base (core.crypto.TexteChiffre) ; le code lit et écrit du clair.
     smtp_password = Column(TexteChiffre, default="")
@@ -64,11 +64,11 @@ class Copropriete(Base):
     google_client_id = Column(String, nullable=False, default="", server_default="")
     google_client_secret = Column(TexteChiffre, default="")         # chiffré en base, ne ressort jamais
     # Relances automatiques (cron)
-    relance_auto = Column(Boolean, default=False)
+    relance_auto = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     relance_frequence = Column(String, default="hebdo")  # hebdo | mensuel
-    relance_jour = Column(Integer, default=1)  # 1-7 (hebdo, lundi=1) ou 1-28 (mensuel)
+    relance_jour = Column(Integer, nullable=False, default=1, server_default="1")  # 1-7 (hebdo, lundi=1) ou 1-28 (mensuel)
     relance_heure = Column(String, default="09:00")  # "HH:00" ou "HH:30"
-    relance_minimum = Column(Numeric(12, 2), default=0.0)  # seuil : ne relancer que les soldes > ce montant
+    relance_minimum = Column(Numeric(12, 2), nullable=False, default=0.0, server_default="0")  # seuil : ne relancer que les soldes > ce montant
     # Double authentification exigée des comptes : off | syndic | all.
     # Défini à la création de la copropriété (COPRO_TOTP_DEFAULT_POLICY) ;
     # les bases existantes restent en « off » après migration.

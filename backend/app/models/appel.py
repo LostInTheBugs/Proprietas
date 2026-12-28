@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, Numeric, String, ForeignKey, Boolean, Date
+from sqlalchemy import Column, Integer, Numeric, String, ForeignKey, Boolean, Date, text
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -11,7 +11,7 @@ class AppelFonds(Base):
     date_emission = Column(Date, nullable=False)
     date_echeance = Column(Date, nullable=True)
     montant_total = Column(Numeric(12, 2), default=0.0)
-    inclut_fonds_travaux = Column(Boolean, default=False)
+    inclut_fonds_travaux = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     # Montant du fonds de travaux inclus (taux appliqué au montant total)
     fonds_travaux_montant = Column(Numeric(12, 2), default=0.0)
     # Appel de régularisation des charges : exercice régularisé (décret n° 67-223, art. 6-2, 3°).
@@ -37,8 +37,8 @@ class AppelLot(Base):
     id = Column(Integer, primary_key=True)
     appel_id = Column(Integer, ForeignKey("appels_fonds.id"), nullable=False)
     lot_id = Column(Integer, ForeignKey("lots.id"), nullable=False)
-    montant_charges = Column(Numeric(12, 2), default=0.0)
-    montant_fonds_travaux = Column(Numeric(12, 2), default=0.0)
+    montant_charges = Column(Numeric(12, 2), nullable=False, default=0.0, server_default="0")
+    montant_fonds_travaux = Column(Numeric(12, 2), nullable=False, default=0.0, server_default="0")
 
     appel = relationship("AppelFonds", back_populates="parts")
     lot = relationship("Lot")

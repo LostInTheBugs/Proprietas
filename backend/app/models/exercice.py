@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, Date, ForeignKey, Integer, Numeric, String
+from sqlalchemy import Boolean, Column, Date, ForeignKey, Integer, Numeric, String, text
 from sqlalchemy.orm import relationship
 from app.core.database import Base
 
@@ -8,7 +8,7 @@ class Exercice(Base):
     id = Column(Integer, primary_key=True)
     copropriete_id = Column(Integer, ForeignKey("coproprietes.id"), nullable=False)
     annee = Column(Integer, nullable=False, index=True)
-    cloture = Column(Boolean, default=False)
+    cloture = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     # Date de l'AG qui a approuvé les comptes de l'exercice. La clôture ne vaut PAS approbation :
     # l'art. 19-2 ne vise les restes dus des exercices précédents qu'« après approbation des comptes ».
     comptes_approuves_le = Column(Date, nullable=True)
@@ -28,7 +28,7 @@ class BudgetLine(Base):
     id = Column(Integer, primary_key=True)
     exercice_id = Column(Integer, ForeignKey("exercices.id"), nullable=False)
     libelle = Column(String, nullable=False)
-    montant = Column(Numeric(12, 2), default=0.0)
+    montant = Column(Numeric(12, 2), nullable=False, default=0.0, server_default="0")
     # "generale" = répartie entre tous les lots par tantièmes
     # "speciale" = frais spécifiques (répartie entre lots concernés, gérée manuellement)
     type_repartition = Column(String, default="generale")

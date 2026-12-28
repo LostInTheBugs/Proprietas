@@ -272,7 +272,7 @@ export interface Mouvement {
   lot_id: number | null;
   appel_id: number | null;
   appel_libelle?: string;
-  piece_path: string;
+  piece_path: string | null;
   exercice_id?: number;
   contrat_id?: number | null;   // contrat rattaché
   document_id?: number | null;  // facture (document) rattachée
@@ -558,7 +558,7 @@ export interface Contrat {
   contact_id: number | null;
   contact_nom: string;
   date_debut: string;
-  date_fin: string;
+  date_fin: string | null;
   montant: number;
   periode: string;
   renouvellement_auto: boolean;

@@ -10,7 +10,7 @@ class Entretien(Base):
     date = Column(Date, nullable=False)
     type_intervention = Column(String, default="")
     prestataire = Column(String, default="")
-    cout = Column(Numeric(12, 2), default=0.0)
+    cout = Column(Numeric(12, 2), nullable=False, default=0.0, server_default="0")
     lot_id = Column(Integer, ForeignKey("lots.id"), nullable=True)  # null = parties communes
     description = Column(Text, default="")
 

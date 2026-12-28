@@ -10,7 +10,7 @@ class Lot(Base):
     numero = Column(String, nullable=False)
     designation = Column(String, default="")  # ex: "Appartement T3"
     type = Column(String, default="appartement")  # appartement | cave | parking | commerce | autre
-    tantiemes = Column(Integer, default=0)  # millièmes (total = 1000, stocké en millièmes)
+    tantiemes = Column(Integer, nullable=False, default=0, server_default="0")  # millièmes (total = 1000, stocké en millièmes)
     surface_m2 = Column(Float, nullable=True)
     # PROPRIÉTAIRE = un COMPTE UTILISATEUR (modèle « zéro fiche » : les fiches
     # « Lots & occupants » ont été remplacées par les comptes — la colonne
