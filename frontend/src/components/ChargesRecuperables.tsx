@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { api } from "../api";
 import { fmtDate, fmtEUR } from "../types";
 import { Card } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** Charges récupérables sur le locataire (décret n° 87-713 ; demande de Fred, 08/12/2026) : pour une année, la part
  *  des charges d'un copropriétaire qu'il peut refacturer à son locataire, et le décompte PDF à lui remettre. */
@@ -31,7 +32,7 @@ export function ChargesRecuperables({ syndic }: { syndic: boolean }) {
       }
       setD(x);
       setAnnee(cible);
-    }).catch(() => {});
+    }).catch(() => signalerErreur("Impossible de charger les charges récupérables"));
   }, [annee]);
   if (!d || d.lignes.length === 0) return null;
   const l = d.lignes[Math.min(choix, d.lignes.length - 1)];

@@ -3,6 +3,7 @@ import { api } from "../api";
 import { fmtDate } from "../types";
 import type { AG } from "../types";
 import { Badge, Button, Card, Input, Modal, Select } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** Mandats du syndic bénévole et du conseil syndical : en cours, historique, échéance (3 ans au plus). */
 
@@ -19,7 +20,7 @@ export interface Mandats {
 
 export function useMandats(): [Mandats | null, () => void] {
   const [m, setM] = useState<Mandats | null>(null);
-  const charger = useCallback(() => { api.get<Mandats>("/mandats").then(setM).catch(() => {}); }, []);
+  const charger = useCallback(() => { api.get<Mandats>("/mandats").then(setM).catch(() => signalerErreur("Impossible de charger les mandats")); }, []);
   useEffect(() => { charger(); }, [charger]);
   return [m, charger];
 }

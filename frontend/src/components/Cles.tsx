@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { Lot } from "../types";
 import { Badge, Button, Card, Input, Modal } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** Clés de répartition (charges spéciales, loi du 10 juillet 1965, art. 10). */
 
@@ -17,7 +18,7 @@ export const GENERALES = "Charges générales";
 
 export function useCles(): [Cle[], () => void] {
   const [cles, setCles] = useState<Cle[]>([]);
-  const charger = () => { api.get<Cle[]>("/cles").then(setCles).catch(() => {}); };
+  const charger = () => { api.get<Cle[]>("/cles").then(setCles).catch(() => signalerErreur("Impossible de charger les clés de répartition")); };
   useEffect(charger, []);
   return [cles, charger];
 }

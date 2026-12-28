@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router";
 import { api } from "../api";
 import { Badge, Card } from "../components/ui";
+import { signalerErreur } from "../erreurs";
 
 interface Immeuble {
   id: number;
@@ -61,7 +62,7 @@ export default function Consolide() {
   const nav = useNavigate();
 
   useEffect(() => {
-    api.get<Consolide>("/consolide").then(setData).catch(() => {});
+    api.get<Consolide>("/consolide").then(setData).catch(() => signalerErreur("Impossible de charger le consolidé"));
   }, []);
 
   async function ouvrir(id: number) {

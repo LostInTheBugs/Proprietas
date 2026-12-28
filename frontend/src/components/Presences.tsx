@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Badge, Button, Input, Modal, Select } from "./ui";
 import type { Resolution } from "../types";
 import { fmtDate } from "../types";
+import { signalerErreur } from "../erreurs";
 
 /** AG : réponse des copropriétaires (présent, pouvoir, absent, ne sait pas) et pouvoirs (loi 1965, art. 22). */
 
@@ -46,7 +47,7 @@ export function MaReponseAg({ agId, visio = false, onError }: { agId: number; vi
   const [mandataire, setMandataire] = useState("");
   const [busy, setBusy] = useState(false);
   const afficher = (x: MaReponse) => { setM(x); setReponse(x.reponse); setMandataire(x.mandataire_id ? String(x.mandataire_id) : ""); };
-  useEffect(() => { api.get<MaReponse>(`/ag/${agId}/ma-reponse`).then(afficher).catch(() => {}); }, [agId]);
+  useEffect(() => { api.get<MaReponse>(`/ag/${agId}/ma-reponse`).then(afficher).catch(() => signalerErreur("Impossible de charger votre réponse")); }, [agId]);
   if (!m || !m.coproprietaire) return null;
 
   async function envoyer() {
@@ -113,14 +114,14 @@ export function MaReponseAg({ agId, visio = false, onError }: { agId: number; vi
 /** Lien vers son propre pouvoir (l'identifiant du compte connecté vient de /auth/me). */
 function PouvoirLien({ agId }: { agId: number }) {
   const [id, setId] = useState<number | null>(null);
-  useEffect(() => { api.get<{ id: number }>("/auth/me").then((u) => setId(u.id)).catch(() => {}); }, []);
+  useEffect(() => { api.get<{ id: number }>("/auth/me").then((u) => setId(u.id)).catch(() => signalerErreur("Impossible de charger votre compte")); }, []);
   return id ? <a className="text-indigo-600 hover:underline" href={`/api/ag/${agId}/pouvoirs/${id}`}>pouvoir à signer (PDF)</a> : null;
 }
 
 /** Syndic : réponses de tous les copropriétaires, pouvoirs, feuille de présence. */
 export function PresencesSyndic({ agId, visio = false, onError }: { agId: number; visio?: boolean; onError: (e: string) => void }) {
   const [p, setP] = useState<Presences | null>(null);
-  const charger = useCallback(() => { api.get<Presences>(`/ag/${agId}/presences`).then(setP).catch(() => {}); }, [agId]);
+  const charger = useCallback(() => { api.get<Presences>(`/ag/${agId}/presences`).then(setP).catch(() => signalerErreur("Impossible de charger les présences")); }, [agId]);
   useEffect(charger, [charger]);
   if (!p || p.lignes.length === 0) return null;
 
@@ -231,8 +232,8 @@ export function CorrespondanceSyndic({ agId, resolutions, onChanged, onError }: 
   const [personnes, setPersonnes] = useState<Ligne[]>([]);
   const [saisie, setSaisie] = useState<null | { personne_id: string; recu_le: string; votes: Record<number, string> }>(null);
   const charger = useCallback(() => {
-    api.get<EtatCorrespondance>(`/ag/${agId}/correspondance`).then(setEtat).catch(() => {});
-    api.get<Presences>(`/ag/${agId}/presences`).then((p) => setPersonnes(p.lignes)).catch(() => {});
+    api.get<EtatCorrespondance>(`/ag/${agId}/correspondance`).then(setEtat).catch(() => signalerErreur("Impossible de charger l'état de correspondance"));
+    api.get<Presences>(`/ag/${agId}/presences`).then((p) => setPersonnes(p.lignes)).catch(() => signalerErreur("Impossible de charger les présences"));
   }, [agId]);
   useEffect(charger, [charger]);
   const votables = resolutions.filter((r) => r.second_vote_de_id === null).sort((a, b) => a.numero - b.numero);

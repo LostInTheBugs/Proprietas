@@ -4,6 +4,7 @@ import { useUser } from "../auth";
 import type { Entretien, Lot } from "../types";
 import { fmtEUR, fmtDate } from "../types";
 import { Button, Card, Input, Modal, Select, Empty } from "../components/ui";
+import { signalerErreur } from "../erreurs";
 
 export default function Carnet() {
   const { user } = useUser();
@@ -18,7 +19,7 @@ export default function Carnet() {
     setItems(i);
     setLots(l);
   }
-  useEffect(() => { load().catch(() => {}); }, []);
+  useEffect(() => { load().catch(() => signalerErreur("Impossible de charger le carnet d'entretien")); }, []);
 
   const total = items.reduce((s, i) => s + i.cout, 0);
 

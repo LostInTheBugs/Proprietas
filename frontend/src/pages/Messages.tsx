@@ -4,6 +4,7 @@ import { cheminDossier, fmtDateTime } from "../types";
 import type { Document, Dossier } from "../types";
 import { Badge, Button, Card, Empty, Input, Modal, Select } from "../components/ui";
 import { useCles } from "../components/Cles";
+import { signalerErreur } from "../erreurs";
 
 /** Messages groupés du syndic aux copropriétaires : information par e-mail, un envoi par personne.
  *  Pièces jointes : fichiers téléversés depuis l'ordinateur et/ou documents déjà dans Documents. */
@@ -80,7 +81,7 @@ export default function Messages() {
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const charger = () => { api.get<Envoi[]>("/messages").then(setHistorique).catch(() => {}); };
+  const charger = () => { api.get<Envoi[]>("/messages").then(setHistorique).catch(() => signalerErreur("Impossible de charger l'historique des messages")); };
   useEffect(() => {
     charger();
     // Copropriétaires : la liste des présences d'AG n'est pas toujours là ; on part des lots.
@@ -88,7 +89,7 @@ export default function Messages() {
       const m = new Map<number, string>();
       lots.forEach((l) => { if (l.proprietaire_id != null) m.set(l.proprietaire_id, l.proprietaire_nom || `Compte #${l.proprietaire_id}`); });
       setPersonnes([...m.entries()].map(([personne_id, nom]) => ({ personne_id, nom })).sort((a, b) => a.nom.localeCompare(b.nom)));
-    }).catch(() => {});
+    }).catch(() => signalerErreur("Impossible de charger les lots"));
   }, []);
 
   const totalPieces = pieces.reduce((s, p) => s + (p.taille ?? 0), 0);
@@ -126,7 +127,7 @@ export default function Messages() {
   async function ouvrirDocuments() {
     setModalDocs(true); setRechercheDoc(""); setCatDoc(""); setDossierDoc(""); setChoisis([]);
     setChargementDocs(true);
-    api.get<{ dossiers: Dossier[] }>("/dossiers").then((r) => setDossiers(r.dossiers)).catch(() => {});
+    api.get<{ dossiers: Dossier[] }>("/dossiers").then((r) => setDossiers(r.dossiers)).catch(() => signalerErreur("Impossible de charger les dossiers"));
     try { setDocs(await api.get<Document[]>("/documents")); }
     catch (e) { setError(e instanceof Error ? e.message : "Erreur"); }
     finally { setChargementDocs(false); }

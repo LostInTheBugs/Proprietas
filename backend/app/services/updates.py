@@ -247,6 +247,17 @@ def _precedente(p) -> dict | None:
 
 
 # ---------------------------------------------------------------- état complet
+def diagnostic_state() -> dict | None:
+    """Diagnostic exécuté au démarrage après un changement de version (services/diagnostic_maj.py)."""
+    d = _read("diagnostic.json")
+    if not d.get("version"):
+        return None
+    coh = d.get("coherence") if isinstance(d.get("coherence"), dict) else {}
+    cop = d.get("copro") if isinstance(d.get("copro"), dict) else {}
+    return {"version": str(d.get("version") or ""), "precedente": str(d.get("precedente") or ""),
+            "at": float(d.get("date") or 0), "coherence": coh, "copro": cop}
+
+
 def state() -> dict:
     cache = _read("state.json")
     releases = cache.get("releases", [])
@@ -272,6 +283,7 @@ def state() -> dict:
                     # Version précédente gardée après une mise à jour (retour arrière possible).
                     "precedente": _precedente(app.get("precedente"))},
         "settings": read_settings(),
+        "diagnostic": diagnostic_state(),
     }
 
 

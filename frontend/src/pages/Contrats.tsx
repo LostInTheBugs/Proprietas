@@ -4,6 +4,7 @@ import { useUser } from "../auth";
 import type { Contrat, Contact } from "../types";
 import { fmtEUR } from "../types";
 import { Button, Card, Input, Modal, Select, Badge, Empty } from "../components/ui";
+import { signalerErreur } from "../erreurs";
 
 const TYPES: Record<string, string> = {
   energie: "Énergie (électricité, gaz)",
@@ -45,7 +46,7 @@ export default function Contrats() {
   async function load() {
     setContrats(await api.get<Contrat[]>("/contrats"));
   }
-  useEffect(() => { load().catch(() => {}); }, []);
+  useEffect(() => { load().catch(() => signalerErreur("Impossible de charger les contrats")); }, []);
 
   const nbExpire = contrats.filter((c) => c.statut === "expire").length;
   const nbBientot = contrats.filter((c) => c.statut === "expire_bientot").length;
@@ -181,7 +182,7 @@ function ContratModal({ item, onClose, onSaved, onError }: {
   const set = (k: string, v: unknown) => setF((p) => ({ ...p, [k]: v }));
 
   useEffect(() => {
-    api.get<Contact[]>("/contacts").then(setContacts).catch(() => {});
+    api.get<Contact[]>("/contacts").then(setContacts).catch(() => signalerErreur("Impossible de charger les contacts"));
   }, []);
 
   async function save() {

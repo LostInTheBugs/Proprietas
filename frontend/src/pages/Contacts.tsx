@@ -3,6 +3,7 @@ import { api } from "../api";
 import { useUser } from "../auth";
 import type { Contact } from "../types";
 import { Button, Card, Input, Modal, Select, Badge, Empty } from "../components/ui";
+import { signalerErreur } from "../erreurs";
 
 const TYPES: Record<string, string> = {
   entreprise: "Entreprise",
@@ -37,7 +38,7 @@ export default function Contacts() {
   async function load() {
     setContacts(await api.get<Contact[]>("/contacts"));
   }
-  useEffect(() => { load().catch(() => {}); }, []);
+  useEffect(() => { load().catch(() => signalerErreur("Impossible de charger les contacts")); }, []);
 
   const filtres = useMemo(() => {
     const s = q.trim().toLowerCase();
