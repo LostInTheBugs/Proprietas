@@ -19,7 +19,7 @@ class User(Base):
     password_hash = Column(String, nullable=False)
     prenom = Column(String, default="")
     nom = Column(String, nullable=False)
-    role = Column(String, default="membre")  # syndic | membre
+    role = Column(String, nullable=False, default="membre", server_default="membre")  # syndic | membre
     is_demo = Column(Boolean, default=False)  # compte de démonstration (n'ouvre pas/ne ferme pas l'inscription)
     # Administrateur de l'INSTANCE (mises à jour, administrateurs) — distinct du rôle
     # syndic d'une copropriété. Géré dans Réglages → Administrateurs de l'instance.

@@ -83,7 +83,39 @@ def _valider_role(v) -> str:
     return v
 
 
-class UserOut(BaseModel):
+class SortieToleree(BaseModel):
+    """Base des schémas de lecture (`*Out`) : une colonne NULL en base ne fait plus échouer la
+    sérialisation (ResponseValidationError → 500 sur toute la route, tâche 162).
+
+    Un champ dont l'annotation est `str`, `bool`, `int`, `float` ou `Decimal` reçoit sa valeur
+    neutre (`""`, `False`, `0`, `0.0`, `Decimal("0")`) quand la base rend NULL ; un champ
+    `Optional[...]` garde son None (l'absence y a un sens métier) et un champ d'un autre type
+    (date, datetime) n'est pas touché : sa colonne est non nullable ou porte un server_default.
+    """
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _valeur_neutre_si_null(cls, v, info):
+        if v is not None:
+            return v
+        champ = cls.model_fields.get(info.field_name)
+        if champ is None:
+            return v
+        annotation = champ.annotation
+        if annotation is str:
+            return ""
+        if annotation is bool:
+            return False
+        if annotation is int:
+            return 0
+        if annotation is float:
+            return 0.0
+        if annotation is Decimal:
+            return Decimal("0")
+        return v
+
+
+class UserOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     email: str
@@ -221,7 +253,7 @@ class UserUpdate(BaseModel):
 
 
 # ---------- Copropriete ----------
-class CoproOut(BaseModel):
+class CoproOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     nom: str
@@ -504,7 +536,7 @@ class LotIn(BaseModel):
         return v
 
 
-class LotOut(LotIn):
+class LotOut(LotIn, SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     # Sortie : un type saisi avant le contrôle reste lisible.
@@ -516,7 +548,7 @@ class LotOut(LotIn):
     proprietaire_occupant: bool = False  # DÉRIVÉ : statut_occupation == "occupant"
 
 
-class ProprietaireOut(BaseModel):
+class ProprietaireOut(SortieToleree):
     """Compte propriétaire (vue publique : nom pour les états de soldes)."""
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -563,13 +595,13 @@ class BudgetLineIn(BaseModel):
     categorie: str = "charges"            # groupe de charges (annexes comptables) : energie | entretien | assurance | charges | autre
 
 
-class BudgetLineOut(BudgetLineIn):
+class BudgetLineOut(BudgetLineIn, SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     montant: float = 0.0          # sortie : nombre JSON (un Decimal sortirait en texte)
 
 
-class ExerciceOut(BaseModel):
+class ExerciceOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     annee: int
@@ -613,7 +645,7 @@ class AppelModifIn(BaseModel):
     parts: Optional[List[AppelPartModifIn]] = None
 
 
-class AppelLotOut(BaseModel):
+class AppelLotOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     lot_id: int
@@ -628,7 +660,7 @@ class AppelLotOut(BaseModel):
     montant_fonds_travaux: float = 0.0
 
 
-class AppelOut(BaseModel):
+class AppelOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     exercice_id: int
@@ -922,11 +954,11 @@ class MouvementsGroupeIn(BaseModel):
     contrat_id: Optional[int] = None
 
 
-class MouvementOut(MouvementIn):
+class MouvementOut(MouvementIn, SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     montant: float = 0.0          # sortie : nombre JSON
-    piece_path: str = ""
+    piece_path: Optional[str] = None
     hors_banque: bool = False     # n'est pas passé par le compte de la copropriété (avance, déduction)
     paye_le: Optional[date] = None   # facture réglée après sa date : date du paiement
     cle_nom: str = ""                # nom de la clé de répartition (« » : charges générales)
@@ -1329,14 +1361,14 @@ class ResolutionResult(BaseModel):
     second_vote_possible: Optional[str] = None
 
 
-class VoteOut(BaseModel):
+class VoteOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     lot_id: int
     voix: str
 
 
-class ResolutionOut(BaseModel):
+class ResolutionOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     ag_id: int
@@ -1358,7 +1390,7 @@ class ResolutionOut(BaseModel):
     resultat: Optional[ResolutionResult] = None
 
 
-class AGOut(BaseModel):
+class AGOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     date: Optional[DateType] = None      # NULL : date pas encore fixée (sondage en cours)
@@ -1376,7 +1408,7 @@ class AGOut(BaseModel):
 
 
 # ---------- Invitations ----------
-class InvitationOut(BaseModel):
+class InvitationOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     personne_nom: str = ""
@@ -1446,7 +1478,7 @@ class ContactIn(BaseModel):
     notes: str = ""
 
 
-class ContactOut(BaseModel):
+class ContactOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     nom: str
@@ -1473,7 +1505,7 @@ class ContratIn(BaseModel):
     notes: str = ""
 
 
-class ContratOut(BaseModel):
+class ContratOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     libelle: str
@@ -1482,7 +1514,7 @@ class ContratOut(BaseModel):
     contact_id: Optional[int] = None
     contact_nom: str = ""
     date_debut: str = ""
-    date_fin: str = ""
+    date_fin: Optional[str] = ""
     montant: float = 0.0
     periode: str = "annuel"
     renouvellement_auto: bool = False
@@ -1503,7 +1535,7 @@ class TravauxIn(BaseModel):
     notes: str = ""
 
 
-class TravauxOut(BaseModel):
+class TravauxOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     libelle: str
@@ -1535,7 +1567,7 @@ class SmtpTestResult(BaseModel):
 
 
 # ---------- Documents ----------
-class DocumentOut(BaseModel):
+class DocumentOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     categorie: str = "autre"
@@ -1588,7 +1620,7 @@ class EntretienIn(BaseModel):
     description: str = ""
 
 
-class EntretienOut(EntretienIn):
+class EntretienOut(EntretienIn, SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     cout: float = 0.0             # sortie : nombre JSON
@@ -1647,7 +1679,7 @@ class TwoFactorStatusOut(BaseModel):
     required: bool = False
 
 
-class AuditOut(BaseModel):
+class AuditOut(SortieToleree):
     model_config = ConfigDict(from_attributes=True)
     id: int
     created_at: datetime

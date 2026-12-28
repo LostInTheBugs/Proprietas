@@ -114,7 +114,7 @@ export default function Contrats() {
                       )}
                     </td>
                     <td className="px-3 py-2 tabular-nums text-slate-700">
-                      {dateFr(c.date_fin)}
+                      {dateFr(c.date_fin ?? "")}
                       {c.renouvellement_auto && <span className="block text-xs text-slate-400">renouvellement auto.</span>}
                     </td>
                     <td className="px-3 py-2">

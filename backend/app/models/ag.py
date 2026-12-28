@@ -19,8 +19,8 @@ class AG(Base):
     lieu = Column(String, default="")
     notes = Column(Text, default="")
     # Rappel automatique de la convocation (cron)
-    rappel_jours = Column(Integer, default=21)  # e-mail d'information auto N jours avant (0 = désactivé)
-    convocation_envoyee = Column(Boolean, default=False)  # déjà convoquée (manuelle ou auto)
+    rappel_jours = Column(Integer, nullable=False, default=21, server_default="21")  # e-mail d'information auto N jours avant (0 = désactivé)
+    convocation_envoyee = Column(Boolean, nullable=False, default=False, server_default=text("false"))  # déjà convoquée (manuelle ou auto)
     # Réunion en ligne (loi n° 65-557, art. 17-1 A) : lien https de la visioconférence (Teams, Zoom, Jitsi…).
     lien_visio = Column(String, nullable=False, default="", server_default="")
 
@@ -142,7 +142,7 @@ class Vote(Base):
     id = Column(Integer, primary_key=True)
     resolution_id = Column(Integer, ForeignKey("resolutions.id"), nullable=False)
     lot_id = Column(Integer, ForeignKey("lots.id"), nullable=False)
-    voix = Column(String, default="null")  # pour | contre | abstention | null
+    voix = Column(String, nullable=False, default="null", server_default="null")  # pour | contre | abstention | null
 
     resolution = relationship("Resolution", back_populates="votes")
     lot = relationship("Lot")
