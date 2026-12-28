@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { Lot, User } from "../types";
 import { fmtDate, fmtEUR } from "../types";
 import { Badge, Button, Card, Input, Modal, Select } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** Vente d'un lot (mutation) : lots transférés à l'acquéreur, compte du vendeur arrêté à la date de l'acte
  * (décret 1967, art. 6-2), suivi de la notification (art. 6) et de l'avis de mutation (loi 1965, art. 20). */
@@ -23,7 +24,7 @@ export function VentesCard({ lots, comptes, onChange, onError }: {
   const [ventes, setVentes] = useState<Vente[]>([]);
   const [modal, setModal] = useState<null | { vente?: Vente }>(null);
   const [encaisser, setEncaisser] = useState<Vente | null>(null);
-  const charger = () => { api.get<Vente[]>("/mutations").then(setVentes).catch(() => {}); };
+  const charger = () => { api.get<Vente[]>("/mutations").then(setVentes).catch(() => signalerErreur("Impossible de charger les ventes")); };
   useEffect(charger, []);
   const apres = () => { charger(); onChange(); };
 
@@ -230,7 +231,7 @@ function DocumentsVente({ lots }: { lots: Lot[] }) {
 /** Page Recouvrement : ce que doivent encore les vendeurs de lots (compte arrêté à la vente). */
 export function VendeursCard() {
   const [ventes, setVentes] = useState<Vente[]>([]);
-  useEffect(() => { api.get<Vente[]>("/mutations").then(setVentes).catch(() => {}); }, []);
+  useEffect(() => { api.get<Vente[]>("/mutations").then(setVentes).catch(() => signalerErreur("Impossible de charger les ventes")); }, []);
   const dues = ventes.filter((v) => v.compte_vendeur.du > 0);
   if (dues.length === 0) return null;
   return (

@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { NotificationPV, NotificationsPV } from "../types";
 import { fmtDate } from "../types";
 import { Badge, Button, Input, Select } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** Notification du procès-verbal aux opposants et défaillants (loi 1965, art. 42 al. 2).
  *  LRE par défaut, LRAR pour qui a demandé la voie postale (art. 42-1). Le syndic envoie les
@@ -14,7 +15,7 @@ export default function NotificationsPVPanel({ agId, onError }: { agId: number; 
   const load = useCallback(async () => {
     setEtat(await api.get<NotificationsPV>(`/ag/${agId}/notifications-pv`));
   }, [agId]);
-  useEffect(() => { load().catch(() => {}); }, [load]);
+  useEffect(() => { load().catch(() => signalerErreur("Impossible de charger les notifications de PV")); }, [load]);
 
   async function preparer() {
     setBusy(true);

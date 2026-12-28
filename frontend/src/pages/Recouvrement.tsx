@@ -18,6 +18,7 @@ import type {
 } from "../types";
 import { fmtDate, fmtDateTime, fmtEUR, libelleEnsemble } from "../types";
 import { Badge, Button, Card, Empty, Input, Modal, Select } from "../components/ui";
+import { signalerErreur } from "../erreurs";
 
 const COULEUR_STATUT: Record<string, "green" | "red" | "amber" | "slate" | "indigo"> = {
   a_jour: "green",
@@ -101,7 +102,7 @@ export default function Recouvrement() {
       // Ce que montrait l'ancienne tuile « Impayés » du tableau de bord : solde des appels par ensemble.
       const unites: EnsembleSolde[] = r.ensembles ?? r.lots.map((l) => ({ ...l, annexes: [] as Lot[] }));
       setImpayes(unites.filter((l) => l.solde > 0.01));
-    }).catch(() => {});
+    }).catch(() => signalerErreur("Impossible de charger le récapitulatif"));
   }, []);
 
   const load = useCallback(async () => {
@@ -124,7 +125,7 @@ export default function Recouvrement() {
       setHistorique(h);
     }
   }, [isSyndic]);
-  useEffect(() => { load().catch(() => {}); }, [load]);
+  useEffect(() => { load().catch(() => signalerErreur("Impossible de charger le recouvrement")); }, [load]);
 
   const enRetard = lots.filter((l) => l.solde > 0.005);
   const totalDu = enRetard.reduce((s, l) => s + l.solde, 0);

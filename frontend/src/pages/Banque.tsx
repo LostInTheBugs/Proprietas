@@ -6,6 +6,7 @@ import { Badge, Button, Card, Empty, Input, Modal, Select } from "../components/
 import { CATEGORIES } from "../components/TableMouvements";
 import { OptionsCles, useCles } from "../components/Cles";
 import { PaiementModal } from "./Comptes";
+import { signalerErreur } from "../erreurs";
 
 /** Banque : import des relevés (CSV, OFX, QIF) et rapprochement avec les opérations saisies.
  * L'application propose, le syndic valide (services/releves.py). */
@@ -59,7 +60,7 @@ export default function Banque() {
     api.get<Etat>(`/releves?compte=${compte}`).then(setEtat).catch((e) => setError(e instanceof Error ? e.message : "Erreur"));
   };
   useEffect(charger, [compte]);
-  useEffect(() => { api.get<Lot[]>("/lots").then(setLots).catch(() => {}); }, []);
+  useEffect(() => { api.get<Lot[]>("/lots").then(setLots).catch(() => signalerErreur("Impossible de charger les lots")); }, []);
 
   async function action(f: () => Promise<unknown>) {
     setBusy(true); setError("");

@@ -12,6 +12,7 @@ import { AvancesCard } from "../components/Avances";
 import { OptionsCles, useCles, type Cle } from "../components/Cles";
 import { grouperParts, sommeCentimes } from "../ensembleAppel";
 import { nouvelleCle, useEnvoi } from "../useEnvoi";
+import { signalerErreur } from "../erreurs";
 
 export default function Comptes() {
   const { user } = useUser();
@@ -53,11 +54,11 @@ export default function Comptes() {
         setAnneeNouvelExercice(Number(nouveau));
         setModal("exercice");
       }
-    }).catch(() => {});
+    }).catch(() => signalerErreur("Impossible de charger les exercices"));
   }, [params, isSyndic]);
 
   useEffect(() => {
-    api.get<Copro>("/copro").then(setCopro).catch(() => {});
+    api.get<Copro>("/copro").then(setCopro).catch(() => signalerErreur("Impossible de charger les réglages de la copropriété"));
   }, []);
 
   useEffect(() => {
@@ -71,14 +72,14 @@ export default function Comptes() {
 
   useEffect(() => {
     if (!exId) return;
-    api.get<BudgetLine[]>(`/exercices/${exId}/budget`).then(setBudget).catch(() => {});
-    api.get<Appel[]>(`/exercices/${exId}/appels`).then(setAppels).catch(() => {});
-    api.get<Mouvement[]>(`/exercices/${exId}/mouvements`).then(setMouvements).catch(() => {});
-    api.get<Lot[]>("/lots").then(setLots).catch(() => {});
-    api.get<Contrat[]>("/contrats").then(setContrats).catch(() => {});
-    api.get<DocumentFichier[]>("/documents").then(setDocuments).catch(() => {});
-    api.get<Recap>("/recap").then(setRecap).catch(() => {});
-    if (isSyndic) api.get<User[]>("/auth/users").then(setComptes).catch(() => {});
+    api.get<BudgetLine[]>(`/exercices/${exId}/budget`).then(setBudget).catch(() => signalerErreur("Impossible de charger le budget"));
+    api.get<Appel[]>(`/exercices/${exId}/appels`).then(setAppels).catch(() => signalerErreur("Impossible de charger les appels de fonds"));
+    api.get<Mouvement[]>(`/exercices/${exId}/mouvements`).then(setMouvements).catch(() => signalerErreur("Impossible de charger les mouvements"));
+    api.get<Lot[]>("/lots").then(setLots).catch(() => signalerErreur("Impossible de charger les lots"));
+    api.get<Contrat[]>("/contrats").then(setContrats).catch(() => signalerErreur("Impossible de charger les contrats"));
+    api.get<DocumentFichier[]>("/documents").then(setDocuments).catch(() => signalerErreur("Impossible de charger les documents"));
+    api.get<Recap>("/recap").then(setRecap).catch(() => signalerErreur("Impossible de charger le récapitulatif"));
+    if (isSyndic) api.get<User[]>("/auth/users").then(setComptes).catch(() => signalerErreur("Impossible de charger les comptes utilisateurs"));
   }, [exId]);
 
   const totalBudget = budget.reduce((s, b) => s + b.montant, 0);
@@ -200,7 +201,7 @@ export default function Comptes() {
               onSaved={(maj) => setExercices((l) => l.map((e) => (e.id === maj.id ? maj : e)))} />
             {isSyndic && ex.comptes_approuves_le && (
               <RegularisationPanel key={`reg-${ex.id}-${ex.comptes_approuves_le}`} exId={ex.id} onError={setError}
-                onCreated={() => api.get<Appel[]>(`/exercices/${ex.id}/appels`).then(setAppels).catch(() => {})} />
+                onCreated={() => api.get<Appel[]>(`/exercices/${ex.id}/appels`).then(setAppels).catch(() => signalerErreur("Impossible de charger les appels de fonds"))} />
             )}
           </>
         ) : null;
@@ -622,7 +623,7 @@ function RegularisationPanel({ exId, onError, onCreated }: {
   });
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.get<Regularisation>(`/exercices/${exId}/regularisation`).then(setReg).catch(() => {});
+    api.get<Regularisation>(`/exercices/${exId}/regularisation`).then(setReg).catch(() => signalerErreur("Impossible de charger la régularisation"));
   }, [exId]);
   async function creer() {
     setBusy(true);
@@ -1432,7 +1433,7 @@ function EcheanciersModal({ exId, annee, partage, onClose, onError }: {
         setChoisis(new Set(liste.map((d) => d.lot_id)));
         if (liste.length > 0) setApercuLot(liste[0].lot_id);
       }).catch((e) => setErr(e instanceof Error ? e.message : "Erreur"));
-    api.get<EcheancierEnvoi[]>(`/echeanciers/historique?exercice_id=${exId}`).then(setHistorique).catch(() => {});
+    api.get<EcheancierEnvoi[]>(`/echeanciers/historique?exercice_id=${exId}`).then(setHistorique).catch(() => signalerErreur("Impossible de charger l'historique des échéanciers"));
   }, [exId]);
 
   useEffect(() => {

@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { api } from "../../api";
 import { Button, Input, Modal, Select } from "../../components/ui";
 import type { Exercice, Majorite, Resolution } from "../../types";
 import { useCles } from "../../components/Cles";
 import { useMandats } from "../../components/Mandats";
 import { HORS_CONSULTATION, NATURES } from "./etapes";
-import { EditeurTexteRiche } from "../../components/TexteRiche";
+// Éditeur Tiptap (gros morceau) : chargé à la demande, à l'ouverture de la modale (lot G, tâche 163).
+const EditeurTexteRiche = lazy(() => import("../../components/EditeurTexteRiche")
+  .then((m) => ({ default: m.EditeurTexteRiche })));
+import { signalerErreur } from "../../erreurs";
 
 export default function ResolutionModal({ agId, initial, majorites, consultation, onClose, onSaved, onError }: {
   agId: number; initial?: Resolution; majorites: Record<string, Majorite>; consultation: boolean;
@@ -28,7 +31,7 @@ export default function ResolutionModal({ agId, initial, majorites, consultation
   const [mandatIds, setMandatIds] = useState<number[]>(initial?.mandat_personnes ?? []);
   const estMandat = nature === "syndic" || nature === "conseil";
   useEffect(() => {
-    api.get<Exercice[]>("/exercices").then(setExercices).catch(() => {});
+    api.get<Exercice[]>("/exercices").then(setExercices).catch(() => signalerErreur("Impossible de charger les exercices"));
   }, []);
   async function save() {
     try {
@@ -113,7 +116,9 @@ export default function ResolutionModal({ agId, initial, majorites, consultation
         <Input label="Libellé" value={libelle} onChange={(e) => setLibelle(e.target.value)} placeholder="Approbation des comptes de l'exercice précédent" />
         <div className="block text-sm">
           <span className="mb-1 block font-medium text-slate-600">Texte détaillé (optionnel)</span>
-          <EditeurTexteRiche value={texte} onChange={setTexte} label="Texte détaillé de la résolution" />
+          <Suspense fallback={<p className="text-xs text-slate-500">Chargement de l'éditeur…</p>}>
+            <EditeurTexteRiche value={texte} onChange={setTexte} label="Texte détaillé de la résolution" />
+          </Suspense>
         </div>
         {majorite && majorites[majorite] && (
           <p className="text-xs text-slate-500">{majorites[majorite].description}</p>

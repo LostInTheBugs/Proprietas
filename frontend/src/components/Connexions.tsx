@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { Badge, Button, Card, Input } from "./ui";
 import type { CompteBloque, Connexions, Copro, User } from "../types";
+import { signalerErreur } from "../erreurs";
 
 /** Connexions : dernière connexion, historique (si activé), blocage des comptes. */
 
@@ -76,7 +77,7 @@ export function DetailConnexions({ c }: { c: Connexions }) {
 export function MesConnexions() {
   const [c, setC] = useState<Connexions | null>(null);
   useEffect(() => {
-    api.get<Connexions>("/auth/me/connexions").then(setC).catch(() => {});
+    api.get<Connexions>("/auth/me/connexions").then(setC).catch(() => signalerErreur("Impossible de charger vos connexions"));
   }, []);
   if (!c) return null;
   return (
@@ -211,7 +212,7 @@ export function ComptesBloquesCard() {
   const [comptes, setComptes] = useState<CompteBloque[] | null>(null);
   const [error, setError] = useState("");
   function charger() {
-    api.get<CompteBloque[]>("/admin/comptes-bloques").then(setComptes).catch(() => {});
+    api.get<CompteBloque[]>("/admin/comptes-bloques").then(setComptes).catch(() => signalerErreur("Impossible de charger les comptes bloqués"));
   }
   useEffect(charger, []);
   if (comptes === null) return null;

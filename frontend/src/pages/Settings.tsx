@@ -15,6 +15,8 @@ import { RessourcesCard } from "../components/Ressources";
 import { SupervisionCard } from "../components/Supervision";
 import { DriveCard } from "../components/Drive";
 import { nouvelleCle, useEnvoi } from "../useEnvoi";
+import { signalerErreur } from "../erreurs";
+import { CoherenceCard } from "../components/Coherence";
 
 // Champs texte/booléens/nombreux du bloc « Copropriété » (bouton Enregistrer commun aux cartes
 // Copropriété, Comptes bancaires et Fonds de travaux) : seuls ceux qui ont changé sont envoyés.
@@ -100,7 +102,7 @@ export default function Settings() {
   const [smtpInstance, setSmtpInstance] = useState<{ configure: boolean; serveur: string; port: number; expediteur: string; adresse_publique: string } | null>(null);
   useEffect(() => {
     if (me?.role !== "syndic") return;
-    api.get<typeof smtpInstance>("/smtp/instance").then(setSmtpInstance).catch(() => {});
+    api.get<typeof smtpInstance>("/smtp/instance").then(setSmtpInstance).catch(() => signalerErreur("Impossible de charger la configuration SMTP de l'instance"));
   }, [me?.role]);
   // Nouveau mot de passe SMTP (le mot de passe actuel n'est jamais renvoyé par le backend)
   const [smtpPassword, setSmtpPassword] = useState("");
@@ -186,7 +188,7 @@ export default function Settings() {
   function changerTheme(t: Theme) {
     setChoixTheme(t);
     applyTheme(t);
-    api.post("/auth/theme", { theme: t }).catch(() => {});
+    api.post("/auth/theme", { theme: t }).catch(() => { /* conservé : préférence d'affichage (thème) déjà appliquée localement, sans donnée métier */ });
   }
 
   // Chargement de la copropriété (GET /copro) : son échec n'empêche plus la page ni les onglets
@@ -199,7 +201,7 @@ export default function Settings() {
       setCopro(c);
       setRefCopro(c);
       if (c.relance_auto) {
-        api.get<{ prochaine: string | null }>("/relances/prochaine").then((r) => setProchaineDate(r.prochaine ? new Date(r.prochaine).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : null)).catch(() => {});
+        api.get<{ prochaine: string | null }>("/relances/prochaine").then((r) => setProchaineDate(r.prochaine ? new Date(r.prochaine).toLocaleString("fr-FR", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : null)).catch(() => signalerErreur("Impossible de charger la prochaine relance"));
       }
     } catch (e) {
       setErreurCopro(e instanceof Error ? e.message : "erreur serveur");
@@ -211,7 +213,7 @@ export default function Settings() {
   // copropriétaires — et l'effet attend que le rôle soit connu).
   useEffect(() => {
     if (!isSyndic) return;
-    loadComptes().catch(() => {});
+    loadComptes().catch(() => signalerErreur("Impossible de charger les comptes utilisateurs"));
   }, [isSyndic]);
 
   // Préremplissage de « Mes informations » à partir du compte connecté.
@@ -224,7 +226,7 @@ export default function Settings() {
   // « Mes lots » : uniquement les lots dont je suis propriétaire.
   useEffect(() => {
     if (!me) return;
-    api.get<Lot[]>("/lots").then((l) => setMesLots(l.filter((x) => x.proprietaire_id === me.id))).catch(() => {});
+    api.get<Lot[]>("/lots").then((l) => setMesLots(l.filter((x) => x.proprietaire_id === me.id))).catch(() => signalerErreur("Impossible de charger vos lots"));
   }, [me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Comptes bancaires de la copropriété : visibles par le copropriétaire
@@ -1080,6 +1082,7 @@ export default function Settings() {
       )}
 
       {onglet === "serveur" && (<>
+      {isSyndic && <CoherenceCard />}
       {erreurAdmin && (
         <ErreurChargement message={`Impossible de vérifier les droits d'administration : ${erreurAdmin}`}
           onRetry={() => chargerAdmin()} />

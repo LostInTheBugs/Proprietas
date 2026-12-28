@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { AvancePersonne } from "../types";
 import { fmtDate, fmtEUR } from "../types";
 import { Button, Card, Input, Modal, Select } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** Avances : ce que la copropriété doit aux personnes qui ont payé une dépense pour elle, et leur règlement
  *  (remboursement par virement, ou déduction de leurs charges). Une avance se saisit comme une dépense,
@@ -13,7 +14,7 @@ export function AvancesCard({ exId, cle, onChanged, onError }: {
   const [etat, setEtat] = useState<AvancePersonne[] | null>(null);
   const [reglement, setReglement] = useState<{ p: AvancePersonne; mode: "rembourser" | "deduire" } | null>(null);
   useEffect(() => {
-    api.get<AvancePersonne[]>("/avances").then(setEtat).catch(() => {});
+    api.get<AvancePersonne[]>("/avances").then(setEtat).catch(() => signalerErreur("Impossible de charger les avances"));
   }, [cle]);
   if (!etat || etat.length === 0) return null;
   return (
@@ -127,7 +128,7 @@ function ReglementModal({ exId, p, mode, onClose, onSaved, onError }: {
 export function MesAvances() {
   const [etat, setEtat] = useState<AvancePersonne[]>([]);
   useEffect(() => {
-    api.get<AvancePersonne[]>("/avances/moi").then(setEtat).catch(() => {});
+    api.get<AvancePersonne[]>("/avances/moi").then(setEtat).catch(() => signalerErreur("Impossible de charger vos avances"));
   }, []);
   const moi = etat[0];
   if (!moi) return null;

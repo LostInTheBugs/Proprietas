@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { AG, InvitationsResult, Sondage, SondageEmails, SondageProposition } from "../types";
 import { fmtDate, fmtDateTime, toLocalInput } from "../types";
 import { Badge, Button } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** « 2027-01-12T17:30:00 » → « 17:30 ». */
 function hm(x: string): string {
@@ -59,7 +60,7 @@ export default function SondageDates({ agId, ag, isSyndic, onAgChanged, onError 
     ])));
     setEmails(isSyndic ? await api.get<SondageEmails>(`/ag/${agId}/sondage/emails`) : null);
   }, [agId, ag.sondage, isSyndic]);
-  useEffect(() => { load().catch(() => {}); }, [load]);
+  useEffect(() => { load().catch(() => signalerErreur("Impossible de charger les e-mails du sondage")); }, [load]);
 
   if (!ag.sondage || !sondage) return null;
 

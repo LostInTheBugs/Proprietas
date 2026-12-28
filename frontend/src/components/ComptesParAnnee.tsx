@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { fmtEUR } from "../types";
 import { Card } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** Compte de chaque copropriétaire année par année (demandes de Fred, 08/12/2026) : ce qu'il aurait dû verser, ce
  *  qu'il a versé et le reste, pour l'année seule ou en cumul jusqu'à l'année choisie. Le cumul de la dernière année
@@ -38,7 +39,7 @@ export function ComptesParAnnee({ syndic }: { syndic: boolean }) {
     api.get<Donnees>("/comptes-par-annee").then((x) => {
       setD(x);
       setAnnee(x.annees.length ? x.annees[x.annees.length - 1] : null);
-    }).catch(() => {});
+    }).catch(() => signalerErreur("Impossible de charger les comptes par année"));
   }, []);
   if (!d || annee === null || d.lignes.length === 0) return null;
 

@@ -17,7 +17,7 @@ from app.core.version import VERSION
 from app.core.database import SessionLocal
 from app.core.httpinfo import est_externe, requete_https
 from app.models.instance import InstanceState
-from app.routes import auth, copro, lots, plans_reglement, comptes, ag, documents, dossiers, carnet, export, email, relances, travaux, consolide, contacts, contrats, securite, instance, recouvrement, updates, notifications, reprise, paiements, sauvegarde, espace_stockage, drive, connexions, cles, releves, mutations, messages, mandats, vote_en_ligne, metrics, echeanciers
+from app.routes import auth, copro, lots, plans_reglement, comptes, ag, documents, dossiers, carnet, export, email, relances, travaux, consolide, contacts, contrats, securite, instance, recouvrement, updates, notifications, reprise, paiements, sauvegarde, espace_stockage, drive, connexions, cles, releves, mutations, messages, mandats, vote_en_ligne, metrics, echeanciers, controle_coherence
 
 settings = get_settings()
 
@@ -56,6 +56,10 @@ async def lifespan(app: FastAPI):
     _rechiffrer_smtp()
     from app.core.scheduler import start_scheduler, stop_scheduler
     start_scheduler()
+    # Diagnostic après mise à jour (tâche 163, lot G) : si la version installée diffère de celle
+    # du dernier diagnostic, contrôle de cohérence + GET interne /api/copro en tâche de fond.
+    from app.services import diagnostic_maj
+    diagnostic_maj.au_demarrage(app)
     journal.info("Démarrage : application prête en %.1f s (version %s)", time.monotonic() - debut, VERSION)
     yield
     stop_scheduler()
@@ -122,7 +126,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth, copro, lots, plans_reglement, comptes, ag, documents, dossiers, carnet, export, email, relances, travaux, consolide, contacts, contrats, securite, instance, recouvrement, updates, notifications, reprise, paiements, sauvegarde, espace_stockage, drive, connexions, cles, releves, mutations, messages, mandats, vote_en_ligne, metrics, echeanciers):
+for r in (auth, copro, lots, plans_reglement, comptes, ag, documents, dossiers, carnet, export, email, relances, travaux, consolide, contacts, contrats, securite, instance, recouvrement, updates, notifications, reprise, paiements, sauvegarde, espace_stockage, drive, connexions, cles, releves, mutations, messages, mandats, vote_en_ligne, metrics, echeanciers, controle_coherence):
     app.include_router(r.router)
 app.include_router(securite.router_audit)
 

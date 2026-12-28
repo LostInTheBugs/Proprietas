@@ -2,6 +2,7 @@ import { TexteRiche } from "./TexteRiche";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { Badge, Button } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** Vote en direct pendant l'AG : la résolution ouverte par le syndic, le vote de chacun, le décompte. */
 
@@ -22,7 +23,7 @@ const COULEURS: Record<string, string> = {
 export function useVoteEnDirect(agId: number, seance: boolean): [Etat | null, (e: Etat) => void, () => void] {
   const [etat, setEtat] = useState<Etat | null>(null);
   const charger = useCallback(() => {
-    if (seance) api.get<Etat>(`/ag/${agId}/vote-en-ligne`).then(setEtat).catch(() => {});
+    if (seance) api.get<Etat>(`/ag/${agId}/vote-en-ligne`).then(setEtat).catch(() => signalerErreur("Impossible de charger le vote en ligne"));
   }, [agId, seance]);
   useEffect(() => {
     charger();

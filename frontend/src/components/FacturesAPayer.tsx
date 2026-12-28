@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { FactureAPayer, User } from "../types";
 import { fmtDate, fmtEUR } from "../types";
 import { Button, Card, Input, Modal, Select } from "./ui";
+import { signalerErreur } from "../erreurs";
 
 /** Tableau de bord du syndic : factures saisies « à payer », en retard en rouge, et « Marquer payée ». */
 export function FacturesAPayerCard() {
@@ -10,10 +11,10 @@ export function FacturesAPayerCard() {
   const [comptes, setComptes] = useState<User[]>([]);
   const [choisie, setChoisie] = useState<FactureAPayer | null>(null);
   const [error, setError] = useState("");
-  function charger() { api.get<FactureAPayer[]>("/factures-a-payer").then(setListe).catch(() => {}); }
+  function charger() { api.get<FactureAPayer[]>("/factures-a-payer").then(setListe).catch(() => signalerErreur("Impossible de charger les factures à payer")); }
   useEffect(() => {
     charger();
-    api.get<User[]>("/auth/users").then(setComptes).catch(() => {});
+    api.get<User[]>("/auth/users").then(setComptes).catch(() => signalerErreur("Impossible de charger les comptes utilisateurs"));
   }, []);
   if (!liste || liste.length === 0) return null;
   const retard = liste.filter((f) => f.en_retard).length;

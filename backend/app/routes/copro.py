@@ -172,10 +172,17 @@ def update_copro(
                           detail=f"{ancien} → {champs['transparence_comptes']}", request=request)
     # Fraude au changement d'IBAN : toute modification d'un IBAN ou d'un BIC est AUDITÉE (ancienne et
     # nouvelle valeur) et datée ; les documents suivants portent un avertissement pendant 30 jours.
-    changements = [f"{CHAMPS_BANCAIRES_CONTROLES[c][0]} : « {anciens_bancaires[c]} » → « {getattr(copro, c) or ''} »"
-                   for c in CHAMPS_BANCAIRES_AUDITES if anciens_bancaires[c] != (getattr(copro, c) or "")]
+    # Tâche 163 (lot G) : le titulaire et la banque de chaque compte figurent au journal d'audit,
+    # comme l'IBAN et le BIC. Une PREMIÈRE SAISIE (le champ était vide : aucune valeur précédente)
+    # est auditée mais n'est pas un changement de coordonnées : pas d'avertissement « changement
+    # récent » dans les documents (`compte_bancaire_modifie_le` n'est pas posé).
+    modifies = [c for c in CHAMPS_BANCAIRES_AUDITES
+                if anciens_bancaires[c] != (getattr(copro, c) or "")]
+    changements = [f"{LIBELLES_BANCAIRES_AUDITES[c]} : « {anciens_bancaires[c]} » → « {getattr(copro, c) or ''} »"
+                   for c in modifies]
     if changements:
-        copro.compte_bancaire_modifie_le = datetime.now()
+        if any(anciens_bancaires[c] for c in modifies):
+            copro.compte_bancaire_modifie_le = datetime.now()
         audit.enregistrer(db, "coordonnees_bancaires", user=user, copro_id=copro.id,
                           detail="Coordonnées bancaires — " + " ; ".join(changements), request=request)
     # Validation de la réponse AVANT le commit : si l'état relu n'est pas sérialisable, rien
@@ -200,7 +207,17 @@ CHAMPS_BANCAIRES_CONTROLES = {
     "fonds_travaux_iban": ("IBAN du compte du fonds de travaux", "iban"),
     "fonds_travaux_bic": ("BIC du compte du fonds de travaux", "bic"),
 }
-CHAMPS_BANCAIRES_AUDITES = tuple(CHAMPS_BANCAIRES_CONTROLES)
+# Champs portés au journal d'audit « coordonnées bancaires » : les IBAN et BIC contrôlés, PLUS le
+# titulaire et la banque de chaque compte (un changement de titulaire est un vecteur de fraude au
+# virement aussi classique qu'un changement d'IBAN).
+LIBELLES_BANCAIRES_AUDITES = {
+    **{champ: libelle for champ, (libelle, _genre) in CHAMPS_BANCAIRES_CONTROLES.items()},
+    "compte_syndicat_titulaire": "Titulaire du compte du syndicat",
+    "compte_syndicat_banque": "Banque du compte du syndicat",
+    "fonds_travaux_titulaire": "Titulaire du compte du fonds de travaux",
+    "fonds_travaux_banque": "Banque du compte du fonds de travaux",
+}
+CHAMPS_BANCAIRES_AUDITES = tuple(LIBELLES_BANCAIRES_AUDITES)
 # Champs texte obligatoires de Copropriete : un null est refusé 422 (libellé du message).
 LIBELLES_OBLIGATOIRES = {
     "nom": "Le nom de la copropriété",
